@@ -14,6 +14,7 @@ import androidx.glance.appwidget.action.ActionCallback
 import androidx.glance.appwidget.action.actionRunCallback
 import androidx.glance.appwidget.action.actionStartActivity
 import androidx.glance.layout.*
+import androidx.glance.unit.ColorProvider
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
@@ -41,7 +42,7 @@ class TarsWidget : GlanceAppWidget() {
     private fun Content(notes: List<Note>, water: Int, coffee: Int, mood: Int?) {
         Column(GlanceModifier.fillMaxSize().background(BG).cornerRadius(24.dp).padding(10.dp)) {
             Row(GlanceModifier.fillMaxWidth().height(40.dp).background(CARD).cornerRadius(20.dp)
-                .padding(horizontal = 14.dp).clickable(actionStartActivity<MainActivity>()),
+                .padding(horizontal = 14.dp).clickable(actionStartActivity(Intent(LocalContext.current, MainActivity::class.java))),
                 verticalAlignment = Alignment.CenterVertically) {
                 Text("+ jot", style = TextStyle(color = ColorProvider(TEAL), fontSize = 15.sp, fontWeight = FontWeight.Bold))
                 Spacer(GlanceModifier.defaultWeight())

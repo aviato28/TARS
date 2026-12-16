@@ -48,6 +48,8 @@ android {
     buildFeatures { compose = true; buildConfig = true }
 }
 
+kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
+
 dependencies {
     implementation(platform("androidx.compose:compose-bom:2025.12.01"))
     implementation("androidx.core:core-ktx:1.17.0")
