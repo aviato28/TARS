@@ -1,0 +1,69 @@
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+    id("org.jetbrains.kotlin.plugin.compose")
+    id("com.google.devtools.ksp")
+}
+
+// Release signing: CI decodes keystore/release.keystore from a secret and passes the password in.
+val keystorePassword: String = System.getenv("KEYSTORE_PASSWORD") ?: ""
+
+android {
+    namespace = "app.tars"
+    compileSdk = 36
+
+    defaultConfig {
+        applicationId = "app.tars"
+        minSdk = 26
+        targetSdk = 36
+        // CI passes -PversionName=<tag> -PversionCode=<run number>
+        versionCode = (findProperty("versionCode") as String?)?.toInt() ?: 1
+        versionName = (findProperty("versionName") as String?) ?: "0.1.0"
+        buildConfigField("String", "GITHUB_REPO", "\"aviato28/tars\"")
+    }
+
+    signingConfigs {
+        create("release") {
+            val ks = rootProject.file("keystore/release.keystore")
+            if (ks.exists() && keystorePassword.isNotBlank()) {
+                storeFile = ks
+                storePassword = keystorePassword
+                keyAlias = "tars"
+                keyPassword = keystorePassword
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("release")
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    buildFeatures { compose = true; buildConfig = true }
+}
+
+dependencies {
+    implementation(platform("androidx.compose:compose-bom:2025.12.01"))
+    implementation("androidx.core:core-ktx:1.17.0")
+    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
+    implementation("androidx.activity:activity-compose:1.9.3")
+    implementation("androidx.compose.ui:ui")
+    implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.material:material-icons-extended")
+
+    val room = "2.8.4"
+    implementation("androidx.room:room-runtime:$room")
+    implementation("androidx.room:room-ktx:$room")
+    ksp("androidx.room:room-compiler:$room")
+
+    implementation("androidx.glance:glance-appwidget:1.1.1")
+
+    testImplementation("junit:junit:4.13.2")
+}
