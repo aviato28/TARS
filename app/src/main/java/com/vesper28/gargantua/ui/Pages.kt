@@ -1,10 +1,12 @@
 package com.vesper28.gargantua.ui
 
-import android.widget.Toast
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import com.vesper28.gargantua.data.Walls
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
@@ -15,6 +17,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import com.vesper28.gargantua.data.Edits
+import com.vesper28.gargantua.data.wallOf
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.border
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
@@ -36,7 +47,6 @@ import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -61,10 +71,11 @@ fun ScreenTitle(title: String, note: String = "") {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun ListRow(icon: String, title: String, sub: String, onClick: () -> Unit) {
+fun ListRow(icon: String, title: String, sub: String, hold: (() -> Unit)? = null, onClick: () -> Unit) {
     val p = LocalPalette.current
-    Box(Modifier.padding(horizontal = 20.dp).fillMaxWidth().height(68.dp).panel(p.pan, 20.dp, onClick)) {
+    Box(Modifier.padding(horizontal = 20.dp).fillMaxWidth().height(68.dp).panel(p.pan, 20.dp).combinedClickable(onClick = onClick, onLongClick = hold)) {
         LineIcon(icon, 25.dp, p.cop, Modifier.align(Alignment.CenterStart).offset(x = 19.5.dp))
         Text(title, Modifier.padding(start = 64.dp, end = 16.dp).baseline(30.dp), style = face(Face.Strong, 17.5f, p.tx), maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(sub, Modifier.padding(start = 64.dp, end = 16.dp).baseline(52.dp), style = face(Face.Regular, 14f, p.dim), maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -79,6 +90,8 @@ fun EverythingScreen(state: UiState) {
     val texts = remember(state.items) { state.pages.map { it to Logic.searchText(it, state.items) } }
     val words = query.lowercase().split(' ').filter { it.isNotBlank() }
     val shown = texts.filter { (_, text) -> words.all { it in text } }.map { it.first }
+    var naming by remember { mutableStateOf<Item?>(null) }
+    Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         ScreenTitle("Everything")
         Row(
@@ -93,9 +106,17 @@ fun EverythingScreen(state: UiState) {
         }
         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(shown, key = { it.id }) { page ->
-                ListRow(page.json().str("icon"), page.title, page.json().str("sub")) { act.open("page:${page.id}") }
+                ListRow(page.json().str("icon"), page.title, page.json().str("sub"), { naming = page }) { act.open("page:${page.id}") }
             }
             if (words.isEmpty()) {
+                val has = state.pages.map { it.id }
+                Walls.forEach { w ->
+                    if (has.none { wallOf(it) == w }) item(key = w.page) { ListRow(if (w.kind == "watch") "tv" else "book-open", w.title, "Posters") { act.open("page:${w.page}") } }
+                }
+                item { ListRow("pill", "Pills", "Today and the month") { act.open("pills") } }
+                if ("layovers" !in has) item { ListRow("map-pin", "Layovers", "What's worth eating or doing") { act.open("page:layovers") } }
+                if ("gifts" !in has) item { ListRow("gift", "Gift ideas", "By person") { act.open("page:gifts") } }
+                item { ListRow("plus", "New page", "Hold a page to rename it") { naming = Item("", "page") } }
                 item {
                     val n = state.kind("parcel").count { it.json().optLong("arrived") == 0L }
                     ListRow("package", "Parcels", if (n > 0) "$n on the way" else "Nothing on the way") { act.open("parcels") }
@@ -110,6 +131,12 @@ fun EverythingScreen(state: UiState) {
             }
         }
         BottomBar { DropBar("Drop anything in", state.recording) }
+    }
+    naming?.let { page ->
+        Prompt(if (page.id.isEmpty()) "New page" else "Rename page", listOf("Name" to page.title), { naming = null }) { v ->
+            act.edit { s -> if (page.id.isEmpty()) { s.page(s.newId("page"), v[0], "file-text"); Unit } else s.rename(page.id, v[0]) }
+        }
+    }
     }
 }
 
@@ -197,44 +224,126 @@ private fun DayRow(day: JSONObject, last: Boolean) {
     }
 }
 
-/** One block. Types this version does not know are skipped. */
+/** A dialog asked for while editing. */
+private class Edit(val title: String, val fields: List<Pair<String, String>>, val delete: (() -> Unit)?, val save: (List<String>) -> Unit)
+
 @Composable
-private fun Block(block: Item) {
+private fun Arrow(icon: String, onClick: () -> Unit) {
+    Box(Modifier.size(36.dp).clip(CircleShape).clickable(onClick = onClick), contentAlignment = Alignment.Center) { LineIcon(icon, 20.dp, LocalPalette.current.dim) }
+}
+
+/** One block. Types this version does not know are skipped. With [ask] set, tapping edits. */
+@Composable
+private fun Block(block: Item, ask: ((Edit) -> Unit)? = null, gone: (Item) -> Unit = {}) {
     val p = LocalPalette.current
     val act = LocalActions.current
     val body = block.json()
-    when (body.str("type")) {
-        "heading" -> Text(body.str("text").ifEmpty { block.title }, Modifier.padding(top = 6.dp), style = face(Face.Strong, 20f, p.tx))
-        "text" -> Text(body.str("text"), style = face(Face.Regular, 17f, p.tx, 26.5f))
-        "picture" -> Picture(body.str("file"), body.str("caption"))
-        "ticks" -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (block.title.isNotEmpty()) Text(block.title, style = face(Face.Strong, 15f, p.cop))
-            body.optJSONArray("lines").objects().forEach { line ->
-                TickRow(line.str("text"), line.optBoolean("done")) { act.tick(block.id, line.str("id")) }
+    val type = body.str("type")
+    fun change(f: (JSONObject) -> Unit) = act.edit { it.update(block.id) { o -> f(o) } }
+    val drop = { act.edit { it.remove(block.id) }; gone(block) }
+    fun words(title: String, key: String) = ask?.invoke(Edit(title, listOf(title to body.str(key)), drop) { v -> change { it.put(key, v[0]) } })
+    fun tap(run: () -> Unit) = if (ask != null) Modifier.clickable(onClick = run) else Modifier
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (ask != null) Text("Delete", Modifier.align(Alignment.End).clickable(onClick = drop).padding(4.dp), style = face(Face.Strong, 13.5f, p.cop))
+        when (type) {
+            "heading" -> Text(body.str("text").ifEmpty { block.title }, Modifier.padding(top = 6.dp).then(tap { words("Heading", "text") }), style = face(Face.Strong, 20f, p.tx))
+            "text" -> Text(body.str("text"), tap { words("Text", "text") }, style = face(Face.Regular, 17f, p.tx, 26.5f))
+            "picture" -> {
+                Picture(body.str("file"), body.str("caption"))
+                if (ask != null) Text("Change the caption", tap { ask(Edit("Caption", listOf("Caption" to body.str("caption")), drop) { v -> change { it.put("caption", v[0]) } }) }.padding(4.dp), style = face(Face.Regular, 14f, p.dim))
             }
-        }
-        "days" -> Column {
-            val days = body.optJSONArray("days").objects()
-            days.forEachIndexed { i, d -> DayRow(d, i == days.lastIndex) }
-        }
-        "pdf" -> Row(
-            Modifier.fillMaxWidth().panel(p.pan, 20.dp) { act.openFile(body.str("file")) }.padding(18.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            LineIcon("file-text", 25.dp, p.cop)
-            Column(Modifier.padding(start = 16.dp)) {
-                Text(body.str("name").ifEmpty { body.str("file") }, style = face(Face.Strong, 17f, p.tx))
-                Text("Opens in your PDF viewer", style = face(Face.Regular, 14f, p.dim))
+            "ticks" -> {
+                if (block.title.isNotEmpty()) Text(block.title, style = face(Face.Strong, 15f, p.cop))
+                val lines = body.optJSONArray("lines").objects()
+                lines.forEachIndexed { i, line ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.weight(1f)) {
+                            TickRow(line.str("text"), line.optBoolean("done")) {
+                                if (ask == null) act.tick(block.id, line.str("id"))
+                                else ask(Edit("Line", listOf("Line" to line.str("text")), { change { Edits.drop(it, "lines", i) }; gone(block) }) { v -> change { Edits.change(it, "lines", i, mapOf("text" to v[0])) } })
+                            }
+                        }
+                        if (ask != null) {
+                            Arrow("chevron-up") { change { Edits.move(it, "lines", i, i - 1) } }
+                            Arrow("chevron-down") { change { Edits.move(it, "lines", i, i + 1) } }
+                        }
+                    }
+                }
+            }
+            "days" -> Column {
+                val days = body.optJSONArray("days").objects()
+                days.forEachIndexed { i, d ->
+                    Box(tap {
+                        ask?.invoke(Edit("Day", listOf("Title" to d.str("title"), "Details" to d.str("sub"), "Date, like 2027-01-31" to d.str("date")), { change { Edits.drop(it, "days", i) }; gone(block) }) { v ->
+                            change { Edits.change(it, "days", i, mapOf("title" to v[0], "sub" to v[1], "date" to v[2])) }
+                        })
+                    }) { DayRow(d, i == days.lastIndex) }
+                }
+                if (ask != null) Text("Add a day", tap {
+                    ask(Edit("Day", listOf("Title" to "", "Details" to "", "Date, like 2027-01-31" to ""), null) { v ->
+                        change { Edits.put(it, "days", Edits.list(it, "days") + JSONObject().put("title", v[0]).put("sub", v[1]).put("date", v[2])) }
+                    })
+                }.padding(4.dp), style = face(Face.Medium, 15f, p.dim))
+            }
+            "pdf" -> Row(
+                Modifier.fillMaxWidth().panel(p.pan, 20.dp) {
+                    if (ask == null) act.openFile(body.str("file"))
+                    else ask(Edit("Name", listOf("Name" to body.str("name")), drop) { v -> change { it.put("name", v[0]) } })
+                }.padding(18.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                LineIcon("file-text", 25.dp, p.cop)
+                Column(Modifier.padding(start = 16.dp)) {
+                    Text(body.str("name").ifEmpty { body.str("file") }, style = face(Face.Strong, 17f, p.tx))
+                    Text(if (body.str("file").endsWith(".pdf", true)) "Opens in your PDF viewer" else "Tap to open", style = face(Face.Regular, 14f, p.dim))
+                }
             }
         }
     }
+}
+
+/** The quiet line at the end of every tick list. */
+@Composable
+private fun AddLine(block: Item) {
+    val p = LocalPalette.current
+    val act = LocalActions.current
+    var open by remember(block.id) { mutableStateOf(false) }
+    var text by remember(block.id) { mutableStateOf("") }
+    val focus = remember { FocusRequester() }
+    if (!open) Text("Add a line", Modifier.clickable { open = true }.padding(horizontal = 6.dp, vertical = 4.dp), style = face(Face.Medium, 15f, p.dim))
+    else {
+        LaunchedEffect(Unit) { focus.requestFocus() }
+        BasicTextField(
+            text, { text = it }, Modifier.fillMaxWidth().focusRequester(focus).panel(p.pan, 22.dp).padding(18.dp),
+            textStyle = face(Face.Strong, 17f, p.tx), cursorBrush = SolidColor(p.cop), singleLine = true,
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = {
+                val t = text.trim()
+                if (t.isEmpty()) open = false else act.edit { it.addLine(block.parent, t, block = block.id) }
+                text = ""
+            }),
+        )
+    }
+}
+
+/** The blocks of a page, shown under a poster wall. */
+@Composable
+fun PageBlocks(state: UiState, id: String) {
+    state.children(id).forEach { b -> Block(b); if (b.json().str("type") == "ticks") AddLine(b) }
 }
 
 /** [wide] is the tablet's right-hand pane, where pictures sit large in two columns. */
 @Composable
 fun PageScreen(state: UiState, id: String, wide: Boolean = false) {
     val p = LocalPalette.current
-    val context = LocalContext.current
+    wallOf(id)?.let { WallScreen(state, it, id); return }
+    if (id == "gifts" || id == "layovers") { NamesScreen(state, id); return }
+    val act = LocalActions.current
+    var editing by rememberSaveable(id) { mutableStateOf(false) }
+    var asking by remember(id) { mutableStateOf<Edit?>(null) }
+    var adding by remember(id) { mutableStateOf(false) }
+    var deleted by remember(id) { mutableStateOf<Item?>(null) }
+    LaunchedEffect(deleted) { if (deleted != null) { delay(6000); deleted = null } }
     val page = state.item(id)
     if (page == null) {
         Column(Modifier.statusBarsPadding()) { ScreenTitle("Not here", "This page is gone.") }
@@ -254,6 +363,7 @@ fun PageScreen(state: UiState, id: String, wide: Boolean = false) {
     val grid = wide && blocks.size > 1 && blocks.all { it.json().str("type") == "picture" }
     val subtitle = body.str("subtitle")
 
+    Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize()) {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
             if (hero.isNotEmpty() || heroFile.isNotEmpty()) {
@@ -293,21 +403,30 @@ fun PageScreen(state: UiState, id: String, wide: Boolean = false) {
                             if (pair.size == 1) Spacer(Modifier.weight(1f))
                         }
                     }
-                } else blocks.forEach { Block(it) }
+                } else blocks.forEach { block ->
+                    Block(block, if (editing) ({ asking = it }) else null) { deleted = it }
+                    if (block.json().str("type") == "ticks") AddLine(block)
+                }
             }
         }
-        if (days && !wide) {
-            Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 20.dp, end = 20.dp, bottom = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Row(
-                    Modifier.fillMaxWidth().height(56.dp).panel(p.ac, 28.dp) { Toast.makeText(context, "Sharing comes in a later update.", Toast.LENGTH_SHORT).show() },
-                    horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    LineIcon("share-2", 20.dp, p.on, stroke = 2f)
-                    Text("Share as an itinerary", Modifier.padding(start = 16.dp), style = face(Face.Strong, 17f, p.on))
-                }
-                Text("Your own notes stay out of the shared copy", Modifier.padding(top = 16.dp), style = face(Face.Regular, 13.5f, p.dim))
+        deleted?.let { old -> UndoBar("Deleted", { act.restore(old); deleted = null }) }
+        if (editing) Box(Modifier.navigationBarsPadding().padding(horizontal = 20.dp).padding(bottom = 14.dp)) { BigButton("Add", true) { adding = true } }
+        else Spacer(Modifier.navigationBarsPadding())
+    }
+    Box(Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(12.dp).size(44.dp).clip(CircleShape).background(if (editing) p.ac else p.pan2).clickable { editing = !editing }, contentAlignment = Alignment.Center) {
+        LineIcon(if (editing) "check" else "pencil", 20.dp, if (editing) p.on else p.tx)
+    }
+    if (adding) {
+        fun new(type: String, label: String) = { asking = Edit(label, listOf(label to ""), null) { v ->
+            act.edit { s ->
+                val body = JSONObject().put("type", type)
+                if (type != "ticks") body.put("text", v[0])
+                s.addBlock(id, body, tab, if (type == "ticks") v[0] else "")
             }
-        } else Spacer(Modifier.navigationBarsPadding())
+        } }
+        Menu("Add", listOf("Text" to new("text", "Text"), "Heading" to new("heading", "Heading"), "Tick list" to new("ticks", "List name"), "Photo or file" to { act.pickFile(id, tab) })) { adding = false }
+    }
+    asking?.let { e -> Prompt(e.title, e.fields, { asking = null }, e.delete, e.save) }
     }
 }
 

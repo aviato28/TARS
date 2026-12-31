@@ -109,22 +109,23 @@ class Store(context: Context) {
         changed()
     }
 
-    private suspend fun addDrop(title: String, type: String, text: String, files: List<Pair<String, String>>, about: String) {
+    private suspend fun addDrop(title: String, type: String, text: String, files: List<Pair<String, String>>, about: String): String {
         val now = System.currentTimeMillis()
         val body = JSONObject().put("type", type).put("text", text)
         if (about.isNotEmpty()) body.put("about", about)
         body.put("files", JSONArray().apply {
             files.forEach { (name, mime) -> put(JSONObject().put("name", name).put("mime", mime)) }
         })
-        dao.put(Item("drop-${UUID.randomUUID()}", "drop", title = title, body = body.toString(), updatedAt = now, dirty = true))
+        val id = "drop-${UUID.randomUUID()}"
+        dao.put(Item(id, "drop", title = title, body = body.toString(), updatedAt = now, dirty = true))
+        return id
     }
 
-    suspend fun dropText(text: String, about: String = "") {
+    suspend fun dropText(text: String, about: String = ""): String {
         val t = text.trim()
-        if (t.isEmpty()) return
+        if (t.isEmpty()) return ""
         val link = Regex("^https?://\\S+$").matches(t)
-        addDrop(t.lineSequence().first().take(80), if (link) "link" else "text", t, emptyList(), about)
-        changed()
+        return addDrop(t.lineSequence().first().take(80), if (link) "link" else "text", t, emptyList(), about).also { changed() }
     }
 
     suspend fun dropVoice(recording: File, about: String = "") {
@@ -174,6 +175,156 @@ class Store(context: Context) {
         changed()
     }
 
+    /** Writes [item] as changed here. */
+    suspend fun save(item: Item) {
+        lock.withLock { dao.put(item.copy(deleted = false, updatedAt = System.currentTimeMillis(), dirty = true)) }
+        changed()
+    }
+
+    /** Changes a body in place, so fields this version doesn't know are kept. [fresh] makes a missing row. */
+    suspend fun update(id: String, fresh: Item? = null, notify: Boolean = true, change: (JSONObject) -> Unit) {
+        lock.withLock {
+            val item = dao.get(id)?.takeIf { !it.deleted } ?: fresh?.let { f -> dao.get(id)?.copy(body = f.body, title = f.title, parent = f.parent) ?: f } ?: return@withLock
+            val body = item.json()
+            change(body)
+            dao.put(item.copy(body = body.toString(), deleted = false, updatedAt = System.currentTimeMillis(), dirty = true))
+        }
+        if (notify) changed()
+    }
+
+    suspend fun rename(id: String, title: String) {
+        write(id) { it.copy(title = title) }
+    }
+
+    /** Deletes a row but keeps its files, so undo brings everything back. */
+    suspend fun remove(id: String): Item? = write(id) { it.copy(deleted = true) }
+
+    suspend fun newId(kind: String) = "$kind-${UUID.randomUUID()}"
+
+    /** A page made the first time it is needed, with the same id on every device. */
+    suspend fun page(id: String, title: String, icon: String): Item {
+        dao.all().firstOrNull { !it.deleted && it.kind == "page" && (it.id == id || it.id == "seed-$id" || it.title == title) }?.let { return it }
+        val ord = (dao.all().filter { it.kind == "page" }.maxOfOrNull { it.ord } ?: 0) + 1
+        val page = Item(id, "page", ord = ord, title = title, body = JSONObject().put("icon", icon).toString())
+        save(page)
+        return page
+    }
+
+    suspend fun addBlock(page: String, body: JSONObject, tab: String = "", title: String = "", id: String = ""): String {
+        val key = id.ifEmpty { newId("block") }
+        val ord = (dao.all().filter { it.parent == page }.maxOfOrNull { it.ord } ?: 0) + 1
+        if (tab.isNotEmpty()) body.put("tab", tab)
+        save(Item(key, "block", page, ord, title, body.toString()))
+        return key
+    }
+
+    /** Adds a line to the tab's tick list, making one if there is none. Returns (block, line). */
+    suspend fun addLine(page: String, text: String, tab: String = "", block: String = ""): Pair<String, String> {
+        val now = System.currentTimeMillis()
+        val line = newId("line")
+        val target = block.ifEmpty {
+            dao.all().filter { !it.deleted && it.parent == page && it.json().str("type") == "ticks" && (tab.isEmpty() || it.json().str("tab") == tab) }
+                .lastOrNull()?.id.orEmpty()
+        }.ifEmpty { addBlock(page, JSONObject().put("type", "ticks"), tab) }
+        update(target) { Edits.addLine(it, line, text, now) }
+        return target to line
+    }
+
+    suspend fun addTitle(kind: String, title: String, state: String = "todo"): String {
+        val id = newId(kind)
+        save(Item(id, kind, title = title.trim(), body = JSONObject().put("state", state).put("found", 0).toString()))
+        return id
+    }
+
+    /** A name in one of the lists by name, made if new. Returns its id. */
+    suspend fun addName(page: String, name: String): String {
+        val block = "$page-list"
+        var found = ""
+        update(block, Item(block, "block", page, body = """{"type":"groups","groups":[]}""")) { o ->
+            val groups = Edits.list(o, "groups")
+            found = groups.firstOrNull { it.str("name").equals(name, true) }?.str("id") ?: "name-${UUID.randomUUID()}".also { new ->
+                Edits.put(o, "groups", groups + JSONObject().put("id", new).put("name", name).put("lines", JSONArray()))
+            }
+        }
+        return found
+    }
+
+    suspend fun addUnder(page: String, group: String, text: String): String {
+        val line = newId("line")
+        update("$page-list") { o ->
+            Edits.list(o, "groups").firstOrNull { it.str("id") == group }?.let { Edits.addLine(it, line, text, System.currentTimeMillis()) }
+        }
+        return line
+    }
+
+    /** The next trip with a Packing tab: the soonest one with a day still to come. */
+    suspend fun packingPage(): Pair<String, String>? {
+        val all = dao.all().filter { !it.deleted }
+        val today = LocalDate.now().toString()
+        return all.filter { it.kind == "page" }.mapNotNull { p ->
+            val tabs = p.json().optJSONArray("tabs")
+            val tab = (0 until (tabs?.length() ?: 0)).map { tabs!!.optString(it) }.firstOrNull { it.equals("Packing", true) } ?: return@mapNotNull null
+            val next = all.filter { it.parent == p.id }.flatMap { Edits.list(it.json(), "days") }.map { it.str("date") }.filter { it >= today }.minOrNull()
+            Triple(p.id, tab, next ?: "9999")
+        }.minByOrNull { it.third }?.let { it.first to it.second }
+    }
+
+    /** Copies a picked file into storage. Returns (stored name, shown name, type). */
+    suspend fun keep(uri: Uri): Triple<String, String, String>? = withContext(Dispatchers.IO) {
+        runCatching {
+            require(uri.scheme == "content" && uri.authority != "${app.packageName}.fileprovider")
+            val mime = app.contentResolver.getType(uri) ?: "application/octet-stream"
+            val shown = app.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                ?.use { c -> if (c.moveToFirst()) c.getString(0) else null } ?: "file"
+            val name = UUID.randomUUID().toString().take(8) + "-" + shown.replace(Regex("[^A-Za-z0-9._ -]"), "_").takeLast(80)
+            app.contentResolver.openInputStream(uri)!!.use { input -> file(name).outputStream().use { input.copyTo(it) } }
+            Triple(name, shown, mime)
+        }.getOrNull()
+    }
+
+    fun fileBlock(name: String, shown: String, mime: String): JSONObject =
+        if (mime.startsWith("image/")) JSONObject().put("type", "picture").put("file", name)
+        else JSONObject().put("type", "pdf").put("file", name).put("name", shown)
+
+    /** Moves a dropped item onto a page: files as blocks, words as a tick line or a text. */
+    suspend fun moveDrop(drop: Item, page: String, tab: String) {
+        val files = drop.json().optJSONArray("files").objects()
+        val text = drop.json().str("text")
+        files.forEach { f -> addBlock(page, fileBlock(f.str("name"), drop.title, f.str("mime")), tab) }
+        if (text.isNotEmpty()) {
+            val ticks = dao.all().any { !it.deleted && it.parent == page && it.json().str("type") == "ticks" && (tab.isEmpty() || it.json().str("tab") == tab) }
+            if (ticks && files.isEmpty()) addLine(page, text, tab) else addBlock(page, JSONObject().put("type", "text").put("text", text), tab)
+        }
+        remove(drop.id)
+    }
+
+    /** Puts a filed line where it belongs. Returns where it went and how to take it back; null when unsure. */
+    suspend fun file(filed: Filed): Pair<String, suspend () -> Unit>? {
+        suspend fun line(page: Item, tab: String = ""): suspend () -> Unit {
+            val (block, id) = addLine(page.id, filed.text, tab)
+            return { update(block) { o -> Edits.put(o, "lines", Edits.list(o, "lines").filter { it.str("id") != id }) } }
+        }
+        return when (filed) {
+            is Filed.Watch -> addTitle("watch", filed.text).let { id -> "Watchlist" to suspend { remove(id); Unit } }
+            is Filed.Read -> addTitle("book", filed.text).let { id -> "Reading" to suspend { remove(id); Unit } }
+            is Filed.Buy -> "Shopping" to line(page("shopping", "Shopping", "shopping-bag"))
+            is Filed.Gift -> {
+                page("gifts", "Gift ideas", "gift")
+                val group = addName("gifts", filed.name)
+                val id = addUnder("gifts", group, filed.text)
+                "Gift ideas, ${filed.name}" to suspend {
+                    update("gifts-list") { o -> Edits.list(o, "groups").forEach { g -> Edits.put(g, "lines", Edits.list(g, "lines").filter { it.str("id") != id }) } }
+                }
+            }
+            is Filed.Pack -> packingPage()?.let { (page, tab) -> "Packing" to line(dao.get(page)!!, tab) }
+            is Filed.Note -> {
+                val id = addBlock(page("notes", "Notes", "file-text").id, JSONObject().put("type", "text").put("text", filed.text))
+                "Notes" to suspend { remove(id); Unit }
+            }
+            else -> null
+        }
+    }
+
     /** Writes one item as changed here. Returns what it replaced, for undo. */
     private suspend fun write(id: String, change: (Item) -> Item?): Item? {
         val before = lock.withLock {
@@ -196,21 +347,68 @@ class Store(context: Context) {
                 Ringing.prefs(app).edit().remove("rung:$key").apply()
             }
             val kept = rem.copy(lastDone = old?.let { Rem.of(it)?.lastDone } ?: 0)
-            dao.put((old ?: Item(key, "reminder")).copy(title = title, body = kept.toJson().toString(), deleted = false, updatedAt = System.currentTimeMillis(), dirty = true))
+            val body = old?.json() ?: JSONObject()
+            kept.toJson().let { n -> n.keys().forEach { body.put(it, n.get(it)) } }
+            dao.put((old ?: Item(key, "reminder")).copy(title = title, body = body.toString(), deleted = false, updatedAt = System.currentTimeMillis(), dirty = true))
         }
         changed()
     }
 
-    suspend fun finish(id: String): Item? = write(id) { item ->
-        val rem = Rem.of(item)?.takeIf { it.doneAt == 0L } ?: return@write null
-        app.getSharedPreferences("undo", Context.MODE_PRIVATE).edit().putString(id, item.body).apply()
-        item.copy(body = Times.finish(rem, System.currentTimeMillis(), ZoneId.systemDefault()).toJson().toString())
+    private fun undo() = app.getSharedPreferences("undo", Context.MODE_PRIVATE)
+
+    private fun done(item: Item): Item? {
+        val rem = Rem.of(item)?.takeIf { it.doneAt == 0L } ?: return null
+        undo().edit().putString(item.id, item.body).apply()
+        val body = item.json()
+        Times.finish(rem, System.currentTimeMillis(), ZoneId.systemDefault()).toJson().let { n -> n.keys().forEach { body.put(it, n.get(it)) } }
+        return item.copy(body = body.toString())
+    }
+
+    suspend fun finish(id: String): Item? {
+        val before = write(id) { done(it) } ?: return null
+        if (Rem.of(before)?.pills == true) {
+            val ids = Pills.pills(dao.all()).map { it.id }
+            val day = Pills.doseId(LocalDate.now())
+            val old = dao.get(day)?.takeIf { !it.deleted }?.body ?: "{}"
+            if (ids.isNotEmpty()) {
+                undo().edit().putString("dose:$id", old).apply()
+                update(day, Item(day, "dose")) { Pills.fill(it, ids, System.currentTimeMillis()) }
+            }
+        }
+        return before
     }
 
     /** Takes back the last [finish]. */
     suspend fun unfinish(id: String) {
-        val body = app.getSharedPreferences("undo", Context.MODE_PRIVATE).getString(id, null) ?: return
+        val body = undo().getString(id, null) ?: return
         write(id) { it.copy(body = body) }
+        undo().getString("dose:$id", null)?.let { old ->
+            write(Pills.doseId(LocalDate.now())) { it.copy(body = old) }
+            undo().edit().remove("dose:$id").apply()
+        }
+    }
+
+    /** One pill, or with "" all of them. The day's pill reminder follows. */
+    suspend fun take(pill: String) {
+        val today = LocalDate.now()
+        val now = System.currentTimeMillis()
+        val day = Pills.doseId(today)
+        val ids = Pills.pills(dao.all()).map { it.id }
+        update(day, Item(day, "dose")) { if (pill.isEmpty()) Pills.fill(it, ids, now) else Pills.toggle(it, pill, now) }
+        val all = dao.all()
+        if (Pills.allTaken(all, today)) {
+            Pills.due(all, today, ZoneId.systemDefault()).forEach { r ->
+                write(r.id) { done(it) }
+                undo().edit().putString("by-pills:${r.id}", today.toString()).apply()
+            }
+        } else {
+            // Unticked again: a reminder that the pills finished today comes back.
+            undo().all.filter { it.key.startsWith("by-pills:") && it.value == today.toString() }.keys.forEach { key ->
+                val id = key.removePrefix("by-pills:")
+                undo().getString(id, null)?.let { old -> write(id) { it.copy(body = old) } }
+                undo().edit().remove(key).apply()
+            }
+        }
     }
 
     suspend fun snooze(id: String, until: Long) {

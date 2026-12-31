@@ -29,5 +29,10 @@ CREATE TABLE IF NOT EXISTS devices (
   token_hash TEXT PRIMARY KEY,             -- SHA-256 of the device token
   code       TEXT NOT NULL UNIQUE,         -- six-letter pairing code
   status     TEXT NOT NULL DEFAULT 'waiting',  -- waiting | approved | revoked
-  created_at INTEGER NOT NULL
+  created_at INTEGER NOT NULL,
+  scope      TEXT NOT NULL DEFAULT 'all'        -- all | watch
 );
+
+-- When each parcel was last checked (5-minute limit).
+CREATE TABLE IF NOT EXISTS checks (id TEXT PRIMARY KEY, at INTEGER NOT NULL);
+

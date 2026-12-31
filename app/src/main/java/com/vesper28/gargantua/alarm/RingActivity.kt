@@ -22,6 +22,7 @@ import kotlinx.coroutines.launch
 class RingActivity : ComponentActivity() {
     private var title by mutableStateOf("")
     private var note by mutableStateOf("")
+    private var pills by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -36,7 +37,7 @@ class RingActivity : ComponentActivity() {
         load(intent)
         setContent {
             GargantuaTheme(dark) {
-                RingScreen(title, note) { until ->
+                RingScreen(title, note, pills = pills) { until ->
                     val id = intent.getStringExtra(EXTRA_ID).orEmpty()
                     sendBroadcast(
                         Intent(this, AlarmReceiver::class.java).setAction(if (until == 0L) ACTION_DONE else ACTION_SNOOZE)
@@ -74,6 +75,7 @@ class RingActivity : ComponentActivity() {
             Db.get(this@RingActivity).items().get(id)?.let {
                 title = it.title
                 note = Rem.of(it)?.note.orEmpty()
+                pills = Rem.of(it)?.pills == true
             }
         }
     }

@@ -10,7 +10,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import com.vesper28.gargantua.data.scans
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -59,12 +62,13 @@ private fun ParcelCard(i: Item, today: LocalDate, open: () -> Unit) {
                 Text(i.title, Modifier.weight(1f), style = face(Face.Strong, 18f, p.tx), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(parcelWhen(i, today), Modifier.padding(start = 8.dp), style = face(Face.Strong, 15f, if (i.stage() == 3) p.ac else p.tx))
             }
-            Text(i.json().str("status").ifEmpty { stages[i.stage() - 1] }, style = face(Face.Regular, 14.5f, p.dim), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(scans(i).firstOrNull()?.let { listOf(it.text, it.place).filter { w -> w.isNotEmpty() }.joinToString(", ") } ?: i.json().str("status").ifEmpty { stages[i.stage() - 1] }, style = face(Face.Regular, 14.5f, p.dim), maxLines = 1, overflow = TextOverflow.Ellipsis)
             Stages(i.stage(), Modifier.padding(top = 16.dp))
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ParcelsScreen(state: UiState) {
     val p = LocalPalette.current
@@ -75,9 +79,12 @@ fun ParcelsScreen(state: UiState) {
     val updated = all.maxOfOrNull { it.json().optLong("updated") } ?: 0
     val note = if (coming.isEmpty()) "" else "${coming.size} on the way." + if (updated == 0L) "" else
         " Updated " + java.text.SimpleDateFormat(if (state.h24) "HH:mm" else "h:mm a", Locale.ENGLISH).format(java.util.Date(updated))
+    var busy by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { act.refreshParcels("") {} }
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         ScreenTitle("Parcels", note)
-        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        PullToRefreshBox(busy, { busy = true; act.refreshParcels("") { busy = false } }, Modifier.weight(1f)) {
+        LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (coming.isEmpty()) item { Text("Nothing on the way", Modifier.padding(horizontal = 24.dp, vertical = 12.dp), style = face(Face.Regular, 17f, p.dim)) }
             items(coming, key = { it.id }) { ParcelCard(it, state.today) { act.open("parcel:${it.id}") } }
             item {
@@ -90,6 +97,7 @@ fun ParcelsScreen(state: UiState) {
             }
             items(arrived, key = { it.id }) { ListRow("package", it.title, "Arrived") { act.open("parcel:${it.id}") } }
             item { Text("I add these from your shipping emails", Modifier.fillMaxWidth().padding(12.dp), style = face(Face.Regular, 14f, p.dim), textAlign = TextAlign.Center) }
+        }
         }
         BottomBar { DropBar("Drop anything in", state.recording) }
     }
@@ -106,11 +114,16 @@ private fun SmallButton(icon: String, text: String, modifier: Modifier, onClick:
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ParcelScreen(state: UiState, id: String) {
     val p = LocalPalette.current
     val act = LocalActions.current
     val item = state.item(id)
+    var busy by remember { mutableStateOf(false) }
+    var all by remember(id) { mutableStateOf(false) }
+    LaunchedEffect(id) { act.refreshParcels(id) {} }
+    PullToRefreshBox(busy, { busy = true; act.refreshParcels(id) { busy = false } }, Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 20.dp)) {
         Box(Modifier.padding(start = 12.dp, top = 16.dp).size(44.dp).clip(CircleShape).clickable { act.back() }, contentAlignment = Alignment.Center) {
             LineIcon("chevron-left", 26.dp, p.tx)
@@ -122,6 +135,11 @@ fun ParcelScreen(state: UiState, id: String) {
         val body = item.json()
         val stage = item.stage()
         Text(item.title, Modifier.padding(start = 24.dp, end = 24.dp, top = 10.dp), style = face(Face.Title, 34f, p.tx))
+        val checked = body.optLong("checked")
+        if (checked > 0) Text(
+            "Checked ${((state.now - checked) / 60_000).coerceAtLeast(0).let { m -> if (m < 60) "$m min" else "${m / 60} h" }} ago" + body.str("trouble").let { if (it.isEmpty()) "" else ". Couldn't read the carrier." },
+            Modifier.padding(horizontal = 24.dp), style = face(Face.Regular, 14f, p.dim),
+        )
         if (body.str("sub").isNotEmpty()) Text(body.str("sub"), Modifier.padding(horizontal = 24.dp), style = face(Face.Regular, 15f, p.dim))
         Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp).fillMaxWidth().panel(p.pan, 24.dp).padding(22.dp)) {
             Row {
@@ -140,7 +158,23 @@ fun ParcelScreen(state: UiState, id: String) {
             Step(stages[n], given.firstOrNull { it.str("title").equals(stages[n], true) }?.str("sub").orEmpty(), n + 1)
         }
         val steps = named + given.filter { g -> stages.none { it.equals(g.str("title"), true) } }.map { Step(it.str("title"), it.str("sub"), 0) }
-        Column(Modifier.padding(top = 30.dp)) {
+        val events = scans(item)
+        if (events.isNotEmpty()) Column(Modifier.padding(top = 30.dp)) {
+            val shown = if (all) events else events.take(3)
+            shown.forEachIndexed { i, e ->
+                Row(Modifier.padding(start = 33.dp, end = 24.dp).height(IntrinsicSize.Min)) {
+                    Column(Modifier.width(22.dp).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Box(Modifier.size(22.dp), contentAlignment = Alignment.Center) { Box(Modifier.size(if (i == 0) 18.dp else 12.dp).background(p.ac, CircleShape)) }
+                        if (i < shown.lastIndex) Box(Modifier.width(2.dp).weight(1f).background(p.ac))
+                    }
+                    Column(Modifier.padding(start = 17.dp, bottom = 16.dp)) {
+                        Text(e.text, style = face(Face.Strong, 16f, p.tx))
+                        Text(listOf(e.time, e.place).filter { it.isNotEmpty() }.joinToString(" · "), style = face(Face.Regular, 14f, p.dim))
+                    }
+                }
+            }
+            if (!all && events.size > 3) Text("Show all", Modifier.padding(start = 62.dp).clickable { all = true }.padding(8.dp), style = face(Face.Strong, 15f, p.cop))
+        } else Column(Modifier.padding(top = 30.dp)) {
             steps.forEachIndexed { i, s ->
                 val done = s.rank <= stage
                 Row(Modifier.padding(start = 33.dp, end = 24.dp).height(IntrinsicSize.Min)) {
@@ -169,5 +203,6 @@ fun ParcelScreen(state: UiState, id: String) {
                 Text("It’s here", style = face(Face.Strong, 17.5f, p.on))
             }
         }
+    }
     }
 }

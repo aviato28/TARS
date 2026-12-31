@@ -57,14 +57,17 @@ data class Draft(
     val snoozed: Long = 0,
     /** What was understood from the typed line. */
     val heard: List<String> = emptyList(),
+    val pills: Boolean = false,
+    /** The dropped line this came from, cleared once saved. */
+    val dropId: String = "",
 ) {
-    fun rem(zone: ZoneId) = Rem(at, zone.id, repeat, if (keeps) "ring" else "alert", wait, snoozed, note = note)
+    fun rem(zone: ZoneId) = Rem(at, zone.id, repeat, if (keeps) "ring" else "alert", wait, snoozed, note = note, pills = pills)
 
     companion object {
         private val zone get() = ZoneId.systemDefault()
 
         fun of(item: Item): Draft? = Rem.of(item)?.let {
-            Draft(item.id, item.title, Times.atMillis(it, zone), it.repeat, it.keeps, it.wait, it.note, it.snoozed)
+            Draft(item.id, item.title, Times.atMillis(it, zone), it.repeat, it.keeps, it.wait, it.note, it.snoozed, pills = it.pills)
         }
 
         fun from(text: String, now: Long, h24: Boolean): Draft {
@@ -400,6 +403,7 @@ fun ReminderSheet(state: UiState, start: Draft, onClose: () -> Unit, picking: Bo
             val day = if (r.toLocalDate() == at.toLocalDate()) "" else r.toLocalDate().text(" 'on' EEE d MMM")
             "Will ring at ${Times.clock(r.toLocalTime(), state.h24)}$day"
         }
+        SheetRow("pill", "This is for my pills", "Done fills today's ticks", { d = d.copy(pills = !d.pills) }) { Switch_(d.pills) }
         SheetRow("moon", "Let me fly and sleep", sub, { d = d.copy(wait = !d.wait) }, line = false) { Switch_(d.wait && !d.keeps) }
         Wide("Save", true, Modifier.padding(start = 20.dp, end = 20.dp, top = 28.dp).fillMaxWidth()) {
             if (d.title.isNotBlank()) {
@@ -411,6 +415,7 @@ fun ReminderSheet(state: UiState, start: Draft, onClose: () -> Unit, picking: Bo
                 val days = rem.repeat?.days.orEmpty()
                 if (days.isNotEmpty() && at.dayOfWeek.value !in days) rem = rem.copy(at = Times.next(rem, rem.at, zone))
                 act.saveReminder(d.id, d.title.trim(), rem)
+                if (d.dropId.isNotEmpty()) act.delete(d.dropId)
                 onClose()
             }
         }
@@ -555,7 +560,7 @@ fun TimePick(state: UiState, start: Long, onClose: () -> Unit, set: (Long) -> Un
 
 /** Full screen for "Keep ringing". [done] gets 0 for Done, or the time to ring again. */
 @Composable
-fun RingScreen(title: String, note: String, now: Long = System.currentTimeMillis(), h24: Boolean? = null, done: (Long) -> Unit) {
+fun RingScreen(title: String, note: String, now: Long = System.currentTimeMillis(), h24: Boolean? = null, pills: Boolean = false, done: (Long) -> Unit) {
     val p = LocalPalette.current
     val zone = ZoneId.systemDefault()
     val twentyFour = h24 ?: android.text.format.DateFormat.is24HourFormat(androidx.compose.ui.platform.LocalContext.current)
@@ -577,7 +582,7 @@ fun RingScreen(title: String, note: String, now: Long = System.currentTimeMillis
             val today = at.toLocalDate()
             val tonight = Times.millis(today.atTime(20, 0), zone)
             val later = listOfNotNull(
-                "10 min" to now + 10 * MINUTE, "1 hour" to now + 60 * MINUTE, ("Tonight" to tonight).takeIf { tonight > now },
+                if (pills) "After I eat" to now + 45 * MINUTE else "10 min" to now + 10 * MINUTE, ("1 hour" to now + 60 * MINUTE).takeIf { !pills }, ("Tonight" to tonight).takeIf { tonight > now },
                 "Tomorrow" to Times.millis(today.plusDays(1).atTime(11, 0), zone),
             )
             Row(Modifier.padding(start = 20.dp, end = 20.dp, top = 30.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -592,7 +597,7 @@ fun RingScreen(title: String, note: String, now: Long = System.currentTimeMillis
                 horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
             ) {
                 LineIcon("check", 26.dp, p.on, stroke = 2.6f)
-                Text("Done", Modifier.padding(start = 12.dp), style = face(Face.Title, 24f, p.on))
+                Text(if (pills) "Took all" else "Done", Modifier.padding(start = 12.dp), style = face(Face.Title, 24f, p.on))
             }
             Text("Rings until you tap Done or a snooze", Modifier.padding(top = 26.dp, bottom = 24.dp), style = face(Face.Regular, 14f, p.dim))
         }

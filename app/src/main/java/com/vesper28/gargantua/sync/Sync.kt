@@ -78,8 +78,8 @@ object Sync {
 
     private fun path(name: String) = "/v1/files/" + URLEncoder.encode(name, "UTF-8").replace("+", "%20")
 
-    private fun download(token: String, name: String, to: File) {
-        val c = open(path(name), token)
+    private fun download(token: String, name: String, to: File, raw: Boolean = false) {
+        val c = open(if (raw) name else path(name), token)
         try {
             if (c.responseCode !in 200..299) return
             val part = File(to.path + ".part")
@@ -101,6 +101,45 @@ object Sync {
         } finally {
             c.disconnect()
         }
+    }
+
+    private suspend fun lookUp(store: Store, token: String) {
+        store.dao.all().filter { !it.deleted && (it.kind == "watch" || it.kind == "book") && it.json().optInt("found") == 0 }.forEach { item ->
+            val q = URLEncoder.encode(item.title, "UTF-8")
+            val found = call("/v1/find?type=${item.kind}&q=$q", token).optJSONArray("results").objects().take(3)
+            apply(store, token, item.id, found, notify = false)
+        }
+    }
+
+    /** Takes the first of [matches] for a title and keeps the rest for "Not this one". */
+    private suspend fun apply(store: Store, token: String, id: String, matches: List<JSONObject>, notify: Boolean = true) {
+        val best = matches.firstOrNull()
+        var poster = ""
+        best?.str("poster")?.takeIf { it.isNotEmpty() }?.let { url ->
+            val name = "poster-" + Integer.toHexString(url.hashCode()) + ".jpg"
+            if (!store.file(name).exists()) download(token, "/v1/art?url=" + URLEncoder.encode(url, "UTF-8"), store.file(name), raw = true)
+            if (store.file(name).exists()) poster = name
+        }
+        store.update(id, notify = notify) { o ->
+            o.put("found", if (best == null) 2 else 1).put("poster", poster).put("matches", JSONArray(matches))
+            listOf("year", "type", "by", "imdb").forEach { o.put(it, best?.str(it).orEmpty()) }
+        }
+    }
+
+    /** "Not this one", or a tap on another match. */
+    suspend fun choose(context: Context, id: String, matches: List<JSONObject>) = withContext(Dispatchers.IO) {
+        runCatching { apply(Store(context), token(context), id, matches) }
+        Unit
+    }
+
+    /** Asks the server to read the carriers again. Quiet when it can't. */
+    suspend fun refresh(context: Context, id: String) = withContext(Dispatchers.IO) {
+        runCatching {
+            if (!prefs(context).getBoolean("approved", false)) return@runCatching
+            call("/v1/refresh", token(context), JSONObject().apply { if (id.isNotEmpty()) put("id", id) })
+        }
+        runCatching { run(context) }
+        Unit
     }
 
     /** Throws on any network trouble; the worker retries later without saying anything. */
@@ -140,12 +179,16 @@ object Sync {
                 .filter { !store.file(it).exists() }
                 .forEach { runCatching { download(token, it, store.file(it)) } }
 
+            // New titles get their poster. An older server has no lookup: they simply wait.
+            runCatching { lookUp(store, token) }
+
             val dirty = store.dao.dirty()
             dirty.forEach { item ->
-                if (item.kind == "drop" && !item.deleted) {
-                    item.json().optJSONArray("files").objects().forEach { f ->
-                        val file = store.file(f.str("name"))
-                        if (file.exists()) upload(token, file, f.str("mime").ifEmpty { "application/octet-stream" })
+                if (!item.deleted) {
+                    val mimes = item.json().optJSONArray("files").objects().associate { it.str("name") to it.str("mime") }
+                    Logic.filesOf(item).forEach { name ->
+                        val file = store.file(name)
+                        if (file.exists()) upload(token, file, mimes[name].orEmpty().ifEmpty { "application/octet-stream" })
                     }
                 }
             }

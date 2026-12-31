@@ -42,6 +42,8 @@ fun Screen(state: UiState, route: String, wide: Boolean = false, focus: FocusReq
         "parcels" -> ParcelsScreen(state)
         "parcel" -> ParcelScreen(state, arg)
         "settings" -> SettingsScreen(state)
+        "title" -> TitleScreen(state, arg)
+        "pills" -> PillsScreen(state)
         else -> HomeScreen(state, focus)
     }
 }
@@ -50,6 +52,7 @@ fun Screen(state: UiState, route: String, wide: Boolean = false, focus: FocusReq
 @Composable
 fun Root(state: UiState, route: String, focus: FocusRequester? = null) {
     val p = LocalPalette.current
+    val act = LocalActions.current
     BoxWithConstraints(Modifier.fillMaxSize().background(p.bg)) {
         if (maxWidth < 700.dp || route.startsWith("picture:")) {
             // Keeps screens with their own tabs and scroll position apart.
@@ -62,7 +65,34 @@ fun Root(state: UiState, route: String, focus: FocusRequester? = null) {
                 Box(Modifier.weight(1f).fillMaxHeight().background(p.side)) { key(right) { Screen(state, right, wide = true) } }
             }
         }
+        Column(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().imePadding().padding(bottom = 90.dp).widthIn(max = 600.dp)) {
+            if (state.filed.isNotEmpty()) UndoBar(state.filed, act::undoFiled, act::changeFiled)
+            if (state.hint.isNotEmpty()) Row(Modifier.padding(horizontal = 20.dp, vertical = 6.dp).fillMaxWidth().panel(p.pan2, 24.dp).padding(start = 22.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(state.hint, Modifier.weight(1f).padding(vertical = 10.dp), style = face(Face.Regular, 15f, p.tx))
+                Text("Got it", Modifier.clickable { act.gotIt() }.padding(18.dp), style = face(Face.Strong, 15f, p.cop))
+            }
+        }
+        state.item(state.moving)?.let { MoveSheet(state, it) { act.moved() } }
     }
+}
+
+/** One short line, the first time each page opens. */
+fun hintFor(route: String): Pair<String, String>? {
+    val arg = route.substringAfter(':', "")
+    val screen = route.substringBefore(':')
+    val text = when {
+        screen == "everything" -> "Hold a page to rename it. New page is at the end."
+        screen == "page" && (arg == "gifts" || arg == "layovers") -> "Tap a chosen name again to change it."
+        screen == "page" && com.vesper28.gargantua.data.wallOf(arg) != null -> "Hold a poster to edit, move or remove it."
+        screen == "page" -> "The pencil at the top edits this page."
+        screen == "pills" -> "A day counts as missed only once it's over."
+        screen == "journal" -> "One tap on a dot says how the day was."
+        screen == "dropped" -> "Move to sends a drop to any page."
+        screen == "reminders" -> "Swipe a reminder away to delete it."
+        screen == "parcels" -> "Pull down to check the carriers now."
+        else -> return null
+    }
+    return (if (screen == "page" && arg != "gifts" && arg != "layovers") "page" else route) to text
 }
 
 @Composable

@@ -51,6 +51,9 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.vesper28.gargantua.data.Logic
+import com.vesper28.gargantua.data.Filed
+import com.vesper28.gargantua.data.Filing
+import org.json.JSONObject
 import com.vesper28.gargantua.data.Store
 import com.vesper28.gargantua.sync.Sync
 import com.vesper28.gargantua.sync.SyncWorker
@@ -89,6 +92,22 @@ class MainActivity : FragmentActivity(), Actions {
     private var focusTick by mutableIntStateOf(0)
     private var prompting = false
     private var draft by mutableStateOf<Draft?>(null)
+    private var filed by mutableStateOf("")
+    private var moving by mutableStateOf("")
+    private var takeBack: (suspend () -> Unit)? = null
+    private var filedDrop: Item? = null
+    private var filedTimer: Job? = null
+    private var hearing: ((String) -> Unit)? = null
+    private var pickInto = "" to ""
+    private var seen by mutableStateOf(emptySet<String>())
+
+    private val pick = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        val (page, tab) = pickInto
+        if (uri != null) lifecycleScope.launch {
+            val kept = store.keep(uri) ?: return@launch toast("Couldn't read that file.")
+            store.addBlock(page, store.fileBlock(kept.first, kept.second, kept.third), tab)
+        }
+    }
     private var ring by mutableStateOf(RingSettings())
     private var now by mutableLongStateOf(System.currentTimeMillis())
     private var asked = false
@@ -110,7 +129,11 @@ class MainActivity : FragmentActivity(), Actions {
 
     private val listen = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val words = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
-        if (!words.isNullOrBlank()) draft = Draft.from(words, System.currentTimeMillis(), h24())
+        val to = hearing
+        hearing = null
+        if (!words.isNullOrBlank()) {
+            if (to != null) to(words) else draft = Draft.from(words, System.currentTimeMillis(), h24())
+        }
     }
 
     private val chooseSound = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -162,6 +185,7 @@ class MainActivity : FragmentActivity(), Actions {
             store.seed()
             refreshWidget(this@MainActivity)
         }
+        seen = prefs.getStringSet("hints", emptySet()).orEmpty().toSet()
         Sync.load(this)
         SyncWorker.schedule(this)
         updates.check(quiet = true)
@@ -225,7 +249,8 @@ class MainActivity : FragmentActivity(), Actions {
                         Root(
                             UiState(
                                 items, today, themeName, holeOn, lockOn, sync, update, updates.currentVersion, recording, message,
-                                now = now, h24 = h24(), draft = draft, ring = ring,
+                                now = now, h24 = h24(), draft = draft, ring = ring, filed = filed, moving = moving,
+                                hint = hintFor(route)?.takeIf { it.first !in seen }?.second.orEmpty(),
                             ),
                             route, focus,
                         )
@@ -331,7 +356,7 @@ class MainActivity : FragmentActivity(), Actions {
         if (route == "reminders") askForNotifications()
         message = ""
         // On the tablet the side list swaps the page instead of piling screens up.
-        val wide = resources.configuration.screenWidthDp >= 700 && !route.startsWith("picture:") && !route.startsWith("day:") && !route.startsWith("parcel:")
+        val wide = resources.configuration.screenWidthDp >= 700 && !route.startsWith("picture:") && !route.startsWith("day:") && !route.startsWith("parcel:") && !route.startsWith("title:")
         routes = if (wide) listOf("home", route) else routes + route
     }
 
@@ -345,9 +370,60 @@ class MainActivity : FragmentActivity(), Actions {
 
     override fun drop(text: String, about: String) {
         lifecycleScope.launch {
-            store.dropText(text, about)
-            toast("Dropped. Saved on this device.")
+            val id = store.dropText(text, about)
+            if (id.isEmpty()) return@launch
+            // What was said about the day stays where it is.
+            val read = if (about.isEmpty()) Filing.read(text) else Filed.Unsure(text)
+            if (read is Filed.Remind) {
+                open("reminders")
+                draft = Draft.from(read.text, System.currentTimeMillis(), h24()).copy(dropId = id)
+                return@launch
+            }
+            val item = store.dao.get(id)
+            val went = store.file(read) ?: return@launch toast("Dropped. Saved on this device.")
+            store.remove(id)
+            filed = "Added to ${went.first}"
+            takeBack = went.second
+            filedDrop = item
+            filedTimer?.cancel()
+            filedTimer = launch { delay(8000); filed = "" }
         }
+    }
+
+    private fun unfile(then: (Item) -> Unit) {
+        val back = takeBack ?: return
+        val item = filedDrop ?: return
+        takeBack = null
+        filed = ""
+        lifecycleScope.launch {
+            back()
+            store.restore(item)
+            then(item)
+        }
+    }
+
+    override fun undoFiled() = unfile {}
+    override fun changeFiled() = unfile { moving = it.id }
+    override fun moved() { moving = "" }
+    override fun edit(change: suspend (Store) -> Unit) { lifecycleScope.launch { change(store) } }
+    override fun choose(id: String, matches: List<JSONObject>) { lifecycleScope.launch { Sync.choose(applicationContext, id, matches) } }
+    override fun refreshParcels(id: String, done: () -> Unit) { lifecycleScope.launch { Sync.refresh(applicationContext, id); done() } }
+
+    override fun gotIt() {
+        val key = hintFor(routes.last())?.first ?: return
+        seen = seen + key
+        prefs.edit().putStringSet("hints", seen).apply()
+    }
+
+    override fun pickFile(page: String, tab: String) {
+        pickInto = page to tab
+        away = true
+        runCatching { pick.launch("*/*") }.onFailure { toast("No file picker on this device.") }
+    }
+
+    override fun hear(words: (String) -> Unit) {
+        hearing = words
+        speak()
     }
 
     override fun mic(about: String) {

@@ -31,6 +31,10 @@ data class UiState(
     val draft: Draft? = null,
     val reminderTab: Int = 0,
     val ring: RingSettings = RingSettings(),
+    /** A line that was just filed: what to say. */
+    val filed: String = "",
+    val moving: String = "",
+    val hint: String = "",
 ) {
     val sleep get() = Sleep(ring.sleepFrom, ring.sleepTo)
     fun kind(k: String) = items.filter { it.kind == k && !it.deleted }
@@ -80,6 +84,15 @@ interface Actions {
     fun pickSound() {}
     fun allow(what: String) {}
     fun testRing() {}
+    fun edit(change: suspend (com.vesper28.gargantua.data.Store) -> Unit) {}
+    fun pickFile(page: String, tab: String) {}
+    fun hear(words: (String) -> Unit) {}
+    fun choose(id: String, matches: List<org.json.JSONObject>) {}
+    fun refreshParcels(id: String, done: () -> Unit) {}
+    fun undoFiled() {}
+    fun changeFiled() {}
+    fun moved() {}
+    fun gotIt() {}
 }
 
 val LocalActions = staticCompositionLocalOf<Actions> { object : Actions {} }

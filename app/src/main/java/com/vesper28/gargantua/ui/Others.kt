@@ -37,6 +37,7 @@ fun JournalScreen(state: UiState) {
     val days = state.kind("journal").sortedByDescending { dayOf(it) }
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         ScreenTitle("Journal")
+        MoodRow(state)
         if (days.isEmpty()) {
             Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 32.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
                 LineIcon("feather", 32.dp, p.cop)
@@ -110,6 +111,8 @@ fun DroppedScreen(state: UiState) {
     val drops = state.kind("drop").sortedByDescending { it.updatedAt }
     // Delete asks for a second tap: a voice note cannot be brought back.
     var asking by remember { mutableStateOf("") }
+    var moving by remember { mutableStateOf("") }
+    Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         ScreenTitle("Dropped", "Saved on this device at once, sent when there is signal")
         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -129,11 +132,14 @@ fun DroppedScreen(state: UiState) {
                         val time = SimpleDateFormat("d MMM, h:mm a", Locale.ENGLISH).format(Date(d.updatedAt))
                         Text((if (d.dirty) "Waiting" else "Sent") + " · " + time, style = face(Face.Regular, 14f, p.dim))
                     }
+                    Text("Move to", Modifier.clickable { moving = d.id }.padding(vertical = 18.dp, horizontal = 6.dp), style = face(Face.Strong, 14f, p.cop))
                     Text(if (asking == d.id) "Sure?" else "Delete", Modifier.clickable { if (asking == d.id) act.delete(d.id) else asking = d.id }.padding(18.dp), style = face(Face.Strong, 14f, p.cop))
                 }
             }
         }
         BottomBar { DropBar("Drop anything in", state.recording) }
+    }
+    state.item(moving)?.let { MoveSheet(state, it) { moving = "" } }
     }
 }
 

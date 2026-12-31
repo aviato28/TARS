@@ -26,12 +26,14 @@ data class Rem(
     val doneAt: Long = 0,
     val note: String = "",
     val lastDone: Long = 0,
+    /** Finishing this one fills the day's pills. */
+    val pills: Boolean = false,
 ) {
     val keeps get() = ring == "ring"
 
     fun toJson(): JSONObject {
         val o = JSONObject().put("at", at).put("zone", zone).put("ring", ring).put("wait", wait)
-            .put("snoozed", snoozed).put("done_at", doneAt).put("note", note)
+            .put("snoozed", snoozed).put("done_at", doneAt).put("note", note).put("pills", pills)
         o.put("repeat", repeat?.let { r ->
             JSONObject().put("every", r.every).put("days", JSONArray(r.days)).apply { if (r.dom > 0) put("dom", r.dom) }
         } ?: JSONObject.NULL)
@@ -50,6 +52,7 @@ data class Rem(
             return Rem(
                 o.optLong("at"), o.str("zone"), r, o.str("ring").ifEmpty { "alert" }, o.optBoolean("wait", true),
                 o.optLong("snoozed"), o.optLong("done_at"), o.str("note"), o.optLong("last_done"),
+                o.optBoolean("pills"),
             )
         }
     }
@@ -286,11 +289,6 @@ object Reader {
             .replace(Regex("(?i)\\s+(at|on|by)$"), "").replaceFirstChar { it.uppercase() }
         return Heard(title, date, time, repeat, at)
     }
-}
-
-/** The stage-3 alert fires once per parcel. [alerted] holds the ids already told. */
-fun newlyOut(items: List<Item>, alerted: Set<String>): List<Item> = items.filter {
-    it.kind == "parcel" && !it.deleted && it.id !in alerted && it.json().optInt("stage") == 3 && it.json().optLong("arrived") == 0L
 }
 
 /** The pairing card shows while the server has given a code but not yet approved this device. */

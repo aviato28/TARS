@@ -87,9 +87,9 @@ class RemindersTest {
 
     @Test fun parcelAlertsOnce() {
         fun p(stage: Int) = Item("p", "parcel", body = """{"stage":$stage}""")
-        assertTrue(newlyOut(listOf(p(2)), emptySet()).isEmpty())
-        assertEquals(1, newlyOut(listOf(p(3)), emptySet()).size)
-        assertTrue(newlyOut(listOf(p(3)), setOf("p")).isEmpty())
+        assertTrue(parcelAlerts(listOf(p(2)), emptySet()).isEmpty())
+        assertEquals(1, parcelAlerts(listOf(p(3)), emptySet()).size)
+        assertTrue(parcelAlerts(listOf(p(3)), setOf("p")).isEmpty())
     }
 
     @Test fun pairing() {

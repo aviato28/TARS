@@ -31,7 +31,7 @@ import com.vesper28.gargantua.data.Rem
 import com.vesper28.gargantua.data.Sleep
 import com.vesper28.gargantua.data.Store
 import com.vesper28.gargantua.data.Times
-import com.vesper28.gargantua.data.newlyOut
+import com.vesper28.gargantua.data.parcelAlerts
 import com.vesper28.gargantua.data.str
 import com.vesper28.gargantua.widget.refreshWidget
 import kotlinx.coroutines.CoroutineScope
@@ -57,6 +57,8 @@ object Ringing {
     fun enabled(c: Context) = prefs(c).getBoolean("ring_here", c.resources.configuration.smallestScreenWidthDp < 600)
     fun sleep(c: Context) = Sleep(prefs(c).getInt("sleep_from", 0), prefs(c).getInt("sleep_to", 7 * 60))
     fun sound(c: Context): Uri? = prefs(c).getString("sound", null)?.let { Uri.parse(it) }
+    /** What a normal reminder plays unless a sound was chosen in Settings. */
+    fun chime(c: Context): Uri = sound(c) ?: Uri.parse("android.resource://${c.packageName}/${R.raw.two_notes}")
 }
 
 object Alarms {
@@ -144,40 +146,43 @@ object Alarms {
     }
 
     private fun channel(c: Context, kind: String): String {
-        val sound = Ringing.sound(c)
-        val id = if (kind == "reminder") "reminder:${sound?.toString()?.hashCode() ?: 0}" else kind
+        val sound = Ringing.chime(c)
+        // A new channel id for each sound: Android never changes an old one's.
+        val id = if (kind == "reminder") "chime:${sound.toString().hashCode()}" else kind
         val name = when (kind) { "reminder" -> "Reminders"; "keep" -> "Keep ringing"; else -> "Parcels" }
         val importance = if (kind == "parcel") NotificationManager.IMPORTANCE_LOW else NotificationManager.IMPORTANCE_HIGH
         val channel = NotificationChannel(id, name, importance)
         if (kind == "keep") channel.setSound(null, null) // the service plays it
         if (kind == "reminder") {
             channel.enableVibration(true)
-            if (sound != null) channel.setSound(sound, AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION).build())
-            notes(c).notificationChannels.filter { it.id.startsWith("reminder:") && it.id != id }.forEach { notes(c).deleteNotificationChannel(it.id) }
+            channel.setSound(sound, AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION).build())
+            notes(c).notificationChannels.filter { (it.id.startsWith("reminder:") || it.id.startsWith("chime:")) && it.id != id }.forEach { notes(c).deleteNotificationChannel(it.id) }
         }
         notes(c).createNotificationChannel(channel)
         return id
     }
 
     /** Done, 10 min, 1 hour, then Tonight or Tomorrow. */
-    private fun actions(c: Context, id: String): List<Notification.Action> {
+    private fun actions(c: Context, id: String, pills: Boolean): List<Notification.Action> {
         val now = System.currentTimeMillis()
         val zone = ZoneId.systemDefault()
         val today = LocalDate.now()
         val tonight = Times.millis(today.atTime(20, 0), zone)
         val later = if (tonight > now + 60 * MINUTE) "Tonight" to tonight else "Tomorrow" to Times.millis(today.plusDays(1).atTime(11, 0), zone)
         fun action(label: String, intent: PendingIntent) = Notification.Action.Builder(null, label, intent).build()
+        if (pills) return listOf(action("Took all", broadcast(c, ACTION_DONE, id))) +
+            listOf("After I eat" to now + 45 * MINUTE, later).map { (label, until) -> action(label, broadcast(c, ACTION_SNOOZE, id, until)) }
         return listOf(action("Done", broadcast(c, ACTION_DONE, id))) +
             listOf("10 min" to now + 10 * MINUTE, "1 hour" to now + 60 * MINUTE, later)
                 .map { (label, until) -> action(label, broadcast(c, ACTION_SNOOZE, id, until)) }
     }
 
-    fun notification(c: Context, id: String, title: String, text: String, keeps: Boolean): Notification {
+    fun notification(c: Context, id: String, title: String, text: String, keeps: Boolean, pills: Boolean = false): Notification {
         val b = Notification.Builder(c, channel(c, if (keeps) "keep" else "reminder"))
             .setSmallIcon(R.drawable.ic_bell).setContentTitle(title).setContentText(text)
             .setCategory(if (keeps) Notification.CATEGORY_ALARM else Notification.CATEGORY_REMINDER)
             .setVisibility(Notification.VISIBILITY_PUBLIC).setContentIntent(openApp(c, id))
-        actions(c, id).forEach { b.addAction(it) }
+        actions(c, id, pills).forEach { b.addAction(it) }
         if (keeps) {
             val full = PendingIntent.getActivity(
                 c, 0, Intent(c, RingActivity::class.java).setData(Uri.parse("gargantua://ring/${Uri.encode(id)}"))
@@ -197,27 +202,27 @@ object Alarms {
 
     private fun show(c: Context, item: Item, rem: Rem, due: Long) {
         val h24 = android.text.format.DateFormat.is24HourFormat(c)
-        val said = "You said " + Times.clock(Times.local(due, ZoneId.systemDefault()).toLocalTime(), h24)
-        if (rem.keeps) ringLoud(c, item.id, item.title, said) else post(c, item.id, notification(c, item.id, item.title, said, false))
+        val said = rem.note.ifEmpty { "You said " + Times.clock(Times.local(due, ZoneId.systemDefault()).toLocalTime(), h24) }
+        if (rem.keeps) ringLoud(c, item.id, item.title, said, rem.pills) else post(c, item.id, notification(c, item.id, item.title, said, false, rem.pills))
     }
 
-    fun ringLoud(c: Context, id: String, title: String, text: String) {
-        val start = Intent(c, RingService::class.java).putExtra(EXTRA_ID, id).putExtra("title", title).putExtra("text", text)
-        runCatching { c.startForegroundService(start) }.onFailure { post(c, id, notification(c, id, title, text, true)) }
+    fun ringLoud(c: Context, id: String, title: String, text: String, pills: Boolean = false) {
+        val start = Intent(c, RingService::class.java).putExtra(EXTRA_ID, id).putExtra("title", title).putExtra("text", text).putExtra("pills", pills)
+        runCatching { c.startForegroundService(start) }.onFailure { post(c, id, notification(c, id, title, text, true, pills)) }
     }
 
-    /** One quiet alert the first time a sync shows a parcel out for delivery. */
+    /** One quiet alert each for out for delivery, delivered, and held up. */
     suspend fun parcels(c: Context) {
         val p = Ringing.prefs(c)
         val told = p.getStringSet("out", emptySet()).orEmpty()
-        val fresh = newlyOut(Db.get(c).items().all(), told)
-        fresh.forEach { item ->
-            val n = Notification.Builder(c, channel(c, "parcel")).setSmallIcon(R.drawable.ic_bell).setContentTitle("Out for delivery")
-                .setContentText("Your ${item.title} parcel, today").setAutoCancel(true)
+        val fresh = parcelAlerts(Db.get(c).items().all(), told)
+        fresh.forEach { (key, title, item) ->
+            val n = Notification.Builder(c, channel(c, "parcel")).setSmallIcon(R.drawable.ic_bell).setContentTitle(title)
+                .setContentText("Your ${item.title} parcel").setAutoCancel(true)
                 .setContentIntent(openApp(c, item.id)).build()
-            runCatching { notes(c).notify(item.id, 2, n) }
+            runCatching { notes(c).notify(key, 2, n) }
         }
-        if (fresh.isNotEmpty()) p.edit().putStringSet("out", told + fresh.map { it.id }).apply()
+        if (fresh.isNotEmpty()) p.edit().putStringSet("out", told + fresh.map { it.first }).apply()
     }
 }
 
@@ -251,6 +256,7 @@ class RingService : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private var title = ""
     private var text = ""
+    private var pills = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -261,7 +267,8 @@ class RingService : Service() {
         current = id
         title = intent.getStringExtra("title").orEmpty()
         text = intent.getStringExtra("text").orEmpty()
-        val n = Alarms.notification(this, id, title, text, true)
+        pills = intent.getBooleanExtra("pills", false)
+        val n = Alarms.notification(this, id, title, text, true, pills)
         val started = runCatching {
             if (Build.VERSION.SDK_INT >= 34) startForeground(FOREGROUND, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED)
             else startForeground(FOREGROUND, n)
@@ -291,7 +298,7 @@ class RingService : Service() {
     }
 
     private fun quiet() {
-        if (current.isNotEmpty()) Alarms.post(this, current, Alarms.notification(this, current, title, text, true))
+        if (current.isNotEmpty()) Alarms.post(this, current, Alarms.notification(this, current, title, text, true, pills))
         current = ""
     }
 

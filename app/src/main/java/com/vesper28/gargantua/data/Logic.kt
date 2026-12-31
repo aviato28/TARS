@@ -35,7 +35,7 @@ fun JSONArray?.objects(): List<JSONObject> =
     if (this == null) emptyList() else (0 until length()).mapNotNull { optJSONObject(it) }
 
 object Logic {
-    private fun isTicks(i: Item) = i.kind == "block" && i.json().str("type") == "ticks"
+    private fun merges(i: Item) = i.kind == "block" && i.json().str("type") in listOf("ticks", "groups")
 
     /**
      * What to store when [remote] arrives from the server, given the [local] row.
@@ -43,24 +43,21 @@ object Logic {
      */
     fun merge(local: Item?, remote: Item): Item {
         if (local == null) return remote.copy(dirty = false)
-        if (!remote.deleted && !local.deleted && isTicks(local) && isTicks(remote)) {
+        if (!remote.deleted && !local.deleted && merges(local) && merges(remote)) {
             val newer = if (remote.updatedAt >= local.updatedAt) remote else local
             val older = if (newer === remote) local else remote
-            val olderLines = older.json().optJSONArray("lines").objects().associateBy { it.str("id") }
+            val olderLines = Edits.lines(older.json()).associateBy { it.str("id") }
             val body = newer.json()
-            val lines = JSONArray()
-            body.optJSONArray("lines").objects().forEach { line ->
+            val lines = Edits.lines(body)
+            lines.forEach { line ->
                 val other = olderLines[line.str("id")]
                 if (other != null && other.optLong("at") > line.optLong("at")) {
                     line.put("done", other.optBoolean("done")).put("at", other.optLong("at"))
                 }
-                lines.put(line)
             }
-            body.put("lines", lines)
             // Still to be pushed if the server does not yet have every tick we hold.
-            val remoteDone = remote.json().optJSONArray("lines").objects()
-                .associate { it.str("id") to it.optBoolean("done") }
-            val differs = lines.objects().any { remoteDone[it.str("id")] != it.optBoolean("done") }
+            val remoteDone = Edits.lines(remote.json()).associate { it.str("id") to it.optBoolean("done") }
+            val differs = lines.any { remoteDone[it.str("id")] != it.optBoolean("done") }
             return newer.copy(body = body.toString(), dirty = local.dirty && differs)
         }
         return if (remote.updatedAt >= local.updatedAt) remote.copy(dirty = false) else local
@@ -102,7 +99,8 @@ object Logic {
     fun filesOf(i: Item): List<String> {
         val b = i.json()
         val many = b.optJSONArray("files").objects().map { it.str("name") }
-        return (many + b.str("file") + b.str("hero_file")).filter { isSafeName(it) }
+        val poster = if (i.kind == "watch" || i.kind == "book") b.str("poster") else ""
+        return (many + b.str("file") + b.str("hero_file") + poster).filter { isSafeName(it) }
     }
 
     /** File names come from the server or other apps: no paths. */
