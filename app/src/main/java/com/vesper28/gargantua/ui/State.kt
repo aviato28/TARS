@@ -35,6 +35,8 @@ data class UiState(
     val filed: String = "",
     val moving: String = "",
     val hint: String = "",
+    /** The last crash on this device, or empty. */
+    val crash: String = "",
 ) {
     val sleep get() = Sleep(ring.sleepFrom, ring.sleepTo)
     fun kind(k: String) = items.filter { it.kind == k && !it.deleted }

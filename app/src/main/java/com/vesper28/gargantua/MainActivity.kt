@@ -100,6 +100,7 @@ class MainActivity : FragmentActivity(), Actions {
     private var hearing: ((String) -> Unit)? = null
     private var pickInto = "" to ""
     private var seen by mutableStateOf(emptySet<String>())
+    private var crash by mutableStateOf("")
 
     private val pick = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         val (page, tab) = pickInto
@@ -249,7 +250,7 @@ class MainActivity : FragmentActivity(), Actions {
                         Root(
                             UiState(
                                 items, today, themeName, holeOn, lockOn, sync, update, updates.currentVersion, recording, message,
-                                now = now, h24 = h24(), draft = draft, ring = ring, filed = filed, moving = moving,
+                                now = now, h24 = h24(), draft = draft, ring = ring, filed = filed, moving = moving, crash = crash,
                                 hint = hintFor(route)?.takeIf { it.first !in seen }?.second.orEmpty(),
                             ),
                             route, focus,
@@ -299,6 +300,7 @@ class MainActivity : FragmentActivity(), Actions {
         now = System.currentTimeMillis()
         Sync.load(this)
         SyncWorker.now(this)
+        crash = App.last(this)
         readRing()
         rearm()
         if (locked) unlock()
@@ -552,7 +554,7 @@ class MainActivity : FragmentActivity(), Actions {
     }
 
     override fun copy(text: String) {
-        getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Tracking number", text))
+        getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Gargantua", text))
         if (Build.VERSION.SDK_INT < 33) toast("Copied")
     }
 

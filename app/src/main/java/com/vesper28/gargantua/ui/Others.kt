@@ -226,6 +226,11 @@ fun SettingsScreen(state: UiState) {
                 }
             }
         }
+        if (state.crash.isNotEmpty()) Card {
+            Text("Last crash", style = face(Face.Strong, 16.5f, p.tx))
+            Text(state.crash, style = face(Face.Regular, 12.5f, p.dim), maxLines = 6, overflow = TextOverflow.Ellipsis)
+            Button("Copy") { act.copy(state.crash) }
+        }
         Card {
             Text("Export everything", style = face(Face.Strong, 16.5f, p.tx))
             Text("A zip with all items and files", style = face(Face.Regular, 14f, p.dim))

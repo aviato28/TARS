@@ -203,6 +203,7 @@ data class Heard(val title: String, val date: LocalDate?, val time: LocalTime?, 
 object Reader {
     private val weekdays = DayOfWeek.values().associateBy { it.name.lowercase() }
     private val day = "(?:" + weekdays.keys.joinToString("|") + ")"
+    // Android's regex engine reads "[:" as the start of a named class, so a set never begins with a colon.
     private fun re(p: String) = Regex("(?i)\\b(?:$p)(?![\\w:])")
 
     fun read(text: String, now: Long, zone: ZoneId): Heard {
@@ -248,7 +249,7 @@ object Reader {
             while (x.dayOfWeek != weekdays.getValue(it.groupValues[1].lowercase())) x = x.plusDays(1)
             date = x
         }
-        val clock = take("(?:at )?(\\d{1,2})(?:[:.](\\d{2}))? ?([ap])\\.?m\\.?") ?: take("at (\\d{1,2})(?:[:.](\\d{2}))?()")
+        val clock = take("(?:at )?(\\d{1,2})(?:[.:](\\d{2}))? ?([ap])\\.?m\\.?") ?: take("at (\\d{1,2})(?:[.:](\\d{2}))?()")
         if (clock != null) {
             var h = clock.groupValues[1].toInt()
             val m = clock.groupValues[2].toIntOrNull() ?: 0

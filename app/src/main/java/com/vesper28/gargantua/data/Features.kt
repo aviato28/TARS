@@ -30,12 +30,12 @@ object Filing {
         m("(?:add|put) (.+?) (?:to|on|in) (?:my |the )?(?:watch ?list|watching list|to[- ]watch(?: list)?)\\.?")?.let { return Filed.Watch(it[0].tidy()) }
         m("(?:add|put) (.+?) (?:to|on|in) (?:my |the )?(?:reading(?: list)?|to[- ]read(?: list)?)\\.?")?.let { return Filed.Read(it[0].tidy()) }
         m("(?:add|put) (.+?) (?:to|on|in) (?:my |the )?shopping(?: list)?\\.?")?.let { return Filed.Buy(it[0].tidy()) }
-        m("watch[: ]+(.+)")?.let { return Filed.Watch(it[0].tidy()) }
-        m("read[: ]+(.+)")?.let { return Filed.Read(it[0].tidy()) }
-        m("buy[: ]+(.+)")?.let { return Filed.Buy(it[0].tidy()) }
-        m("pack[: ]+(.+)")?.let { return Filed.Pack(it[0].tidy()) }
-        m("note[: ]+(.+)")?.let { return Filed.Note(it[0].tidy()) }
-        m("gift(?: idea)?[: ]+(.+) for ([\\p{L}'-]+)\\.?")?.let { return Filed.Gift(it[0].tidy(), it[1].tidy()) }
+        m("watch[ :]+(.+)")?.let { return Filed.Watch(it[0].tidy()) }
+        m("read[ :]+(.+)")?.let { return Filed.Read(it[0].tidy()) }
+        m("buy[ :]+(.+)")?.let { return Filed.Buy(it[0].tidy()) }
+        m("pack[ :]+(.+)")?.let { return Filed.Pack(it[0].tidy()) }
+        m("note[ :]+(.+)")?.let { return Filed.Note(it[0].tidy()) }
+        m("gift(?: idea)?[ :]+(.+) for ([\\p{L}'-]+)\\.?")?.let { return Filed.Gift(it[0].tidy(), it[1].tidy()) }
         // A name has a capital and isn't a pronoun.
         Regex("^(\\p{Lu}[\\p{L}'-]*) would (?:like|love) (.+)$").find(s)?.let {
             val (name, what) = it.destructured
