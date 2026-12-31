@@ -9,16 +9,16 @@ plugins {
 val keystorePassword: String = System.getenv("KEYSTORE_PASSWORD") ?: ""
 
 android {
-    namespace = "app.tars"
+    namespace = "com.vesper28.gargantua"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "app.tars"
+        applicationId = "com.vesper28.gargantua"
         minSdk = 26
         targetSdk = 36
         // CI passes -PversionName=<tag> -PversionCode=<run number>
         versionCode = (findProperty("versionCode") as String?)?.toInt() ?: 1
-        versionName = (findProperty("versionName") as String?) ?: "0.1.0"
+        versionName = (findProperty("versionName") as String?) ?: "0.2.0"
         buildConfigField("String", "GITHUB_REPO", "\"aviato28/tars\"")
     }
 
@@ -55,10 +55,13 @@ dependencies {
     implementation("androidx.core:core-ktx:1.17.0")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.material3:material3")
-    implementation("androidx.compose.material:material-icons-extended")
+    implementation("androidx.fragment:fragment-ktx:1.8.9")
+    implementation("androidx.biometric:biometric:1.1.0")
+    implementation("androidx.work:work-runtime-ktx:2.10.5")
 
     val room = "2.8.4"
     implementation("androidx.room:room-runtime:$room")
@@ -68,4 +71,5 @@ dependencies {
     implementation("androidx.glance:glance-appwidget:1.1.1")
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303") // the real org.json for JVM tests
 }

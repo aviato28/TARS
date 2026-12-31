@@ -1,0 +1,222 @@
+{
+ "items": [
+  {
+   "id": "seed-headline",
+   "kind": "headline",
+   "parent": "",
+   "ord": 0,
+   "title": "Welcome aboard",
+   "body": {},
+   "updated_at": 0
+  },
+  {
+   "id": "seed-today",
+   "kind": "today",
+   "parent": "",
+   "ord": 0,
+   "title": "Have a look round",
+   "body": {
+    "sub": "it all stays on this device"
+   },
+   "updated_at": 0
+  },
+  {
+   "id": "seed-trip",
+   "kind": "page",
+   "parent": "",
+   "ord": 0,
+   "title": "Trip",
+   "body": {
+    "sub": "Plan, packing, papers",
+    "icon": "tree-palm",
+    "subtitle": "Dates and place go here",
+    "hero": "sunset",
+    "tabs": [
+     "Plan",
+     "Packing",
+     "Papers",
+     "Pictures"
+    ]
+   },
+   "updated_at": 0
+  },
+  {
+   "id": "seed-wedding",
+   "kind": "page",
+   "parent": "",
+   "ord": 1,
+   "title": "Wedding",
+   "body": {
+    "sub": "Quotes, guests, decor",
+    "icon": "heart"
+   },
+   "updated_at": 0
+  },
+  {
+   "id": "seed-vesper28",
+   "kind": "page",
+   "parent": "",
+   "ord": 2,
+   "title": "Vesper28",
+   "body": {
+    "sub": "Emails, site, clients",
+    "icon": "pen-tool"
+   },
+   "updated_at": 0
+  },
+  {
+   "id": "seed-mockups",
+   "kind": "page",
+   "parent": "",
+   "ord": 3,
+   "title": "Mock-ups",
+   "body": {
+    "sub": "Every drawing we made",
+    "icon": "layers",
+    "subtitle": "Kept on this device at full size"
+   },
+   "updated_at": 0
+  },
+  {
+   "id": "seed-prints",
+   "kind": "page",
+   "parent": "",
+   "ord": 4,
+   "title": "Prints",
+   "body": {
+    "sub": "Cards, stamp, stickers",
+    "icon": "printer"
+   },
+   "updated_at": 0
+  },
+  {
+   "id": "seed-reading",
+   "kind": "page",
+   "parent": "",
+   "ord": 5,
+   "title": "Reading",
+   "body": {
+    "sub": "Books and articles",
+    "icon": "book-open"
+   },
+   "updated_at": 0
+  },
+  {
+   "id": "seed-watchlist",
+   "kind": "page",
+   "parent": "",
+   "ord": 6,
+   "title": "Watchlist",
+   "body": {
+    "sub": "From Penumbra",
+    "icon": "tv"
+   },
+   "updated_at": 0
+  },
+  {
+   "id": "seed-notes",
+   "kind": "page",
+   "parent": "",
+   "ord": 7,
+   "title": "Notes",
+   "body": {
+    "sub": "Everything else",
+    "icon": "file-text"
+   },
+   "updated_at": 0
+  },
+  {
+   "id": "seed-trip-plan",
+   "kind": "block",
+   "parent": "seed-trip",
+   "ord": 0,
+   "title": "",
+   "body": {
+    "type": "days",
+    "tab": "Plan",
+    "days": [
+     {
+      "num": "1",
+      "dow": "Day",
+      "title": "Fly out",
+      "sub": "Your flight goes here",
+      "icon": "plane-takeoff"
+     },
+     {
+      "num": "2",
+      "dow": "Day",
+      "title": "A day out",
+      "sub": "Time and place",
+      "icon": "camera"
+     },
+     {
+      "num": "3",
+      "dow": "Day",
+      "title": "On the water",
+      "sub": "If you feel like it",
+      "icon": "ship"
+     },
+     {
+      "num": "4",
+      "dow": "Day",
+      "title": "Fly home",
+      "sub": "",
+      "icon": "plane-landing"
+     }
+    ]
+   },
+   "updated_at": 0
+  },
+  {
+   "id": "seed-trip-pack",
+   "kind": "block",
+   "parent": "seed-trip",
+   "ord": 1,
+   "title": "",
+   "body": {
+    "type": "ticks",
+    "tab": "Packing",
+    "lines": [
+     {
+      "id": "passports",
+      "text": "Passports",
+      "done": false,
+      "at": 0
+     },
+     {
+      "id": "chargers",
+      "text": "Chargers",
+      "done": false,
+      "at": 0
+     },
+     {
+      "id": "sunscreen",
+      "text": "Sunscreen",
+      "done": false,
+      "at": 0
+     },
+     {
+      "id": "swimwear",
+      "text": "Swimwear",
+      "done": false,
+      "at": 0
+     }
+    ]
+   },
+   "updated_at": 0
+  },
+  {
+   "id": "seed-mockups-icon",
+   "kind": "block",
+   "parent": "seed-mockups",
+   "ord": 0,
+   "title": "",
+   "body": {
+    "type": "picture",
+    "file": "seed-icon-sheet.png",
+    "caption": "Gargantua icon"
+   },
+   "updated_at": 0
+  }
+ ]
+}

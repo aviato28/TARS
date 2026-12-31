@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">Gargantua</string>
+    <string name="widget_desc">Headline, what is coming up, and a drop box</string>
+    <color name="icon_bg">#0D0C10</color>
+    <style name="Theme.Gargantua" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/icon_bg</item>
+    </style>
+    <style name="Theme.Gargantua.Share" parent="android:Theme.Translucent.NoTitleBar" />
+</resources>
