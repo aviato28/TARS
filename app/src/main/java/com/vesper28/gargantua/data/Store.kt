@@ -9,6 +9,8 @@ import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Upsert
+import com.vesper28.gargantua.alarm.Alarms
+import com.vesper28.gargantua.alarm.Ringing
 import com.vesper28.gargantua.sync.SyncWorker
 import com.vesper28.gargantua.widget.refreshWidget
 import kotlinx.coroutines.Dispatchers
@@ -20,6 +22,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.time.LocalDate
+import java.time.ZoneId
 import java.util.UUID
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -87,6 +90,7 @@ class Store(context: Context) {
     }
 
     private suspend fun changed() {
+        Alarms.rearm(app)
         refreshWidget(app)
         SyncWorker.now(app)
     }
@@ -168,6 +172,57 @@ class Store(context: Context) {
             dao.put(item.copy(deleted = true, updatedAt = System.currentTimeMillis(), dirty = true))
         }
         changed()
+    }
+
+    /** Writes one item as changed here. Returns what it replaced, for undo. */
+    private suspend fun write(id: String, change: (Item) -> Item?): Item? {
+        val before = lock.withLock {
+            val item = dao.get(id) ?: return@withLock null
+            val next = change(item) ?: return@withLock null
+            dao.put(next.copy(updatedAt = System.currentTimeMillis(), dirty = true))
+            item
+        }
+        if (before != null) changed()
+        return before
+    }
+
+    suspend fun saveReminder(id: String?, title: String, rem: Rem) {
+        lock.withLock {
+            val key = id ?: "reminder-${UUID.randomUUID()}"
+            val old = dao.get(key)
+            app.getSharedPreferences("undo", Context.MODE_PRIVATE).edit().remove(key).apply()
+            // A new time is a new ring, even if it lands on one already sounded.
+            if (old != null && Rem.of(old)?.let { it.at != rem.at || it.snoozed != rem.snoozed } == true) {
+                Ringing.prefs(app).edit().remove("rung:$key").apply()
+            }
+            val kept = rem.copy(lastDone = old?.let { Rem.of(it)?.lastDone } ?: 0)
+            dao.put((old ?: Item(key, "reminder")).copy(title = title, body = kept.toJson().toString(), deleted = false, updatedAt = System.currentTimeMillis(), dirty = true))
+        }
+        changed()
+    }
+
+    suspend fun finish(id: String): Item? = write(id) { item ->
+        val rem = Rem.of(item)?.takeIf { it.doneAt == 0L } ?: return@write null
+        app.getSharedPreferences("undo", Context.MODE_PRIVATE).edit().putString(id, item.body).apply()
+        item.copy(body = Times.finish(rem, System.currentTimeMillis(), ZoneId.systemDefault()).toJson().toString())
+    }
+
+    /** Takes back the last [finish]. */
+    suspend fun unfinish(id: String) {
+        val body = app.getSharedPreferences("undo", Context.MODE_PRIVATE).getString(id, null) ?: return
+        write(id) { it.copy(body = body) }
+    }
+
+    suspend fun snooze(id: String, until: Long) {
+        write(id) { item -> Rem.of(item)?.let { item.copy(body = it.copy(snoozed = until, doneAt = 0).toJson().toString()) } }
+    }
+
+    suspend fun restore(item: Item) {
+        write(item.id) { item.copy(deleted = false) }
+    }
+
+    suspend fun arrive(id: String) {
+        write(id) { item -> item.copy(body = item.json().put("arrived", System.currentTimeMillis()).toString()) }
     }
 
     /** Everything on the device: items.json plus the files. */

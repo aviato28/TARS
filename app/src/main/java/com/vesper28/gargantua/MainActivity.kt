@@ -1,6 +1,21 @@
 package com.vesper28.gargantua
 
 import android.Manifest
+import android.app.NotificationManager
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.media.RingtoneManager
+import android.os.PowerManager
+import android.provider.Settings
+import android.speech.RecognizerIntent
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import com.vesper28.gargantua.alarm.Alarms
+import com.vesper28.gargantua.alarm.Ringing
+import com.vesper28.gargantua.data.Item
+import com.vesper28.gargantua.data.Rem
+import com.vesper28.gargantua.data.showPairing
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -50,6 +65,9 @@ import java.io.File
 import java.time.LocalDate
 
 const val EXTRA_FOCUS = "focus_drop"
+/** A reminder or parcel to open, or "" for the list. */
+const val EXTRA_REMINDER = "open_item"
+const val EXTRA_NEW = "new_reminder"
 
 class MainActivity : FragmentActivity(), Actions {
     private val updates: UpdateViewModel by viewModels()
@@ -70,6 +88,10 @@ class MainActivity : FragmentActivity(), Actions {
     private var ticker: Job? = null
     private var focusTick by mutableIntStateOf(0)
     private var prompting = false
+    private var draft by mutableStateOf<Draft?>(null)
+    private var ring by mutableStateOf(RingSettings())
+    private var now by mutableLongStateOf(System.currentTimeMillis())
+    private var asked = false
     private var recordAsked by mutableStateOf(false)
     /** Set while a system screen we opened (picker, permission) is on top, so we don't lock behind it. */
     private var away = false
@@ -81,6 +103,50 @@ class MainActivity : FragmentActivity(), Actions {
     private val saveZip = registerForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
         if (uri != null) lifecycleScope.launch {
             message = runCatching { store.export(uri) }.fold({ "Exported." }, { "Export didn't work: ${it.message}" })
+        }
+    }
+
+    private val askNotify = registerForActivityResult(ActivityResultContracts.RequestPermission()) { readRing() }
+
+    private val listen = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val words = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+        if (!words.isNullOrBlank()) draft = Draft.from(words, System.currentTimeMillis(), h24())
+    }
+
+    private val chooseSound = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == RESULT_OK) {
+            @Suppress("DEPRECATION")
+            val uri = result.data?.getParcelableExtra<Uri>(RingtoneManager.EXTRA_RINGTONE_PICKED_URI)
+            Ringing.prefs(this).edit().putString("sound", uri?.toString()).apply()
+            readRing()
+        }
+    }
+
+    private fun h24() = android.text.format.DateFormat.is24HourFormat(this)
+
+    private fun readRing() {
+        val notes = getSystemService(NotificationManager::class.java)
+        val sleep = Ringing.sleep(this)
+        val sound = Ringing.sound(this)
+        ring = RingSettings(
+            Ringing.enabled(this), sleep.from, sleep.to,
+            sound?.let { runCatching { RingtoneManager.getRingtone(this, it)?.getTitle(this) }.getOrNull() } ?: "Phone default",
+            notes.areNotificationsEnabled(), Build.VERSION.SDK_INT < 34 || notes.canUseFullScreenIntent(),
+            getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName),
+        )
+    }
+
+    private fun rearm() {
+        lifecycleScope.launch { Alarms.rearm(this@MainActivity) }
+    }
+
+    private fun askForNotifications() {
+        if (Build.VERSION.SDK_INT >= 33 && !asked &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            asked = true
+            away = true
+            askNotify.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
 
@@ -134,12 +200,33 @@ class MainActivity : FragmentActivity(), Actions {
                     if (recording == null) mic("")
                 }
             }
+            // While waiting for approval, ask again on open and every 15 seconds.
+            val pairing = showPairing(sync)
+            val owner = LocalLifecycleOwner.current
+            LaunchedEffect(pairing) {
+                if (pairing) owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                    while (true) {
+                        runCatching { Sync.run(applicationContext) }
+                        delay(15_000)
+                    }
+                }
+            }
+            LaunchedEffect(Unit) {
+                while (true) {
+                    now = System.currentTimeMillis()
+                    today = LocalDate.now()
+                    delay(20_000)
+                }
+            }
             GargantuaTheme(dark) {
-                CompositionLocalProvider(LocalActions provides this, LocalFiles provides store.dir) {
+                CompositionLocalProvider(LocalActions provides this, LocalFiles provides store.dir, LocalBack provides true) {
                     if (locked) LockScreen() else {
                         BackHandler(enabled = routes.size > 1) { back() }
                         Root(
-                            UiState(items, today, themeName, holeOn, lockOn, sync, update, updates.currentVersion, recording, message),
+                            UiState(
+                                items, today, themeName, holeOn, lockOn, sync, update, updates.currentVersion, recording, message,
+                                now = now, h24 = h24(), draft = draft, ring = ring,
+                            ),
                             route, focus,
                         )
                     }
@@ -184,8 +271,11 @@ class MainActivity : FragmentActivity(), Actions {
         super.onResume()
         away = false
         today = LocalDate.now()
+        now = System.currentTimeMillis()
         Sync.load(this)
         SyncWorker.now(this)
+        readRing()
+        rearm()
         if (locked) unlock()
     }
 
@@ -208,6 +298,19 @@ class MainActivity : FragmentActivity(), Actions {
     }
 
     private fun handle(intent: Intent) {
+        if (intent.getBooleanExtra(EXTRA_NEW, false)) {
+            routes = listOf("home", "reminders")
+            draft = Draft.from("", System.currentTimeMillis(), h24())
+        }
+        intent.getStringExtra(EXTRA_REMINDER)?.let { id ->
+            lifecycleScope.launch {
+                val item = store.dao.get(id)
+                if (item?.kind == "parcel") routes = listOf("home", "parcels", "parcel:$id") else {
+                    routes = listOf("home", "reminders")
+                    draft = item?.takeIf { !it.deleted }?.let { Draft.of(it) }
+                }
+            }
+        }
         if (intent.getBooleanExtra(EXTRA_FOCUS, false)) {
             routes = listOf("home")
             focusTick++
@@ -225,9 +328,10 @@ class MainActivity : FragmentActivity(), Actions {
 
     override fun open(route: String) {
         if (route == routes.last()) return
+        if (route == "reminders") askForNotifications()
         message = ""
         // On the tablet the side list swaps the page instead of piling screens up.
-        val wide = resources.configuration.screenWidthDp >= 700 && !route.startsWith("picture:") && !route.startsWith("day:")
+        val wide = resources.configuration.screenWidthDp >= 700 && !route.startsWith("picture:") && !route.startsWith("day:") && !route.startsWith("parcel:")
         routes = if (wide) listOf("home", route) else routes + route
     }
 
@@ -351,6 +455,77 @@ class MainActivity : FragmentActivity(), Actions {
 
     override fun website() {
         runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://vesper.nbansal28.com"))) }
+    }
+
+    override fun saveReminder(id: String?, title: String, rem: Rem) {
+        askForNotifications()
+        lifecycleScope.launch { store.saveReminder(id, title, rem) }
+    }
+
+    override fun finish(id: String) { lifecycleScope.launch { store.finish(id) } }
+    override fun unfinish(id: String) { lifecycleScope.launch { store.unfinish(id) } }
+    override fun restore(item: Item) { lifecycleScope.launch { store.restore(item) } }
+    override fun arrive(id: String) { lifecycleScope.launch { store.arrive(id) } }
+    override fun draftTaken() { draft = null }
+
+    override fun speak() {
+        away = true
+        runCatching {
+            listen.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM))
+        }.onFailure { toast("This device has no speech input.") }
+    }
+
+    override fun copy(text: String) {
+        getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Tracking number", text))
+        if (Build.VERSION.SDK_INT < 33) toast("Copied")
+    }
+
+    override fun openLink(url: String) {
+        // Links come from emails: only web pages.
+        if (!url.startsWith("https://") && !url.startsWith("http://")) return toast("That isn't a web link.")
+        away = true
+        runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }.onFailure { toast("No app here can open that.") }
+    }
+
+    override fun setRingHere(on: Boolean) {
+        Ringing.prefs(this).edit().putBoolean("ring_here", on).apply()
+        readRing()
+        if (on) askForNotifications()
+        rearm()
+    }
+
+    override fun setSleep(from: Int, to: Int) {
+        Ringing.prefs(this).edit().putInt("sleep_from", from).putInt("sleep_to", to).apply()
+        readRing()
+        rearm()
+    }
+
+    override fun pickSound() {
+        away = true
+        runCatching {
+            chooseSound.launch(
+                Intent(RingtoneManager.ACTION_RINGTONE_PICKER).putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_ALARM)
+                    .putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, false)
+                    .putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, Ringing.sound(this)),
+            )
+        }.onFailure { toast("No sound picker on this device.") }
+    }
+
+    override fun allow(what: String) {
+        away = true
+        val own = Uri.parse("package:$packageName")
+        val intent = when {
+            what == "full" && Build.VERSION.SDK_INT >= 34 -> Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, own)
+            what == "battery" -> Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+            else -> Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+        }
+        runCatching { startActivity(intent) }.onFailure { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, own)) }
+    }
+
+    override fun testRing() {
+        askForNotifications()
+        Alarms.test(this)
+        message = "Ringing in 10 seconds."
     }
 
     override fun syncNow() {

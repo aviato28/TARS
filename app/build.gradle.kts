@@ -18,7 +18,7 @@ android {
         targetSdk = 36
         // CI passes -PversionName=<tag> -PversionCode=<run number>
         versionCode = (findProperty("versionCode") as String?)?.toInt() ?: 1
-        versionName = (findProperty("versionName") as String?) ?: "0.2.0"
+        versionName = (findProperty("versionName") as String?) ?: "1.0.0"
         buildConfigField("String", "GITHUB_REPO", "\"aviato28/tars\"")
     }
 

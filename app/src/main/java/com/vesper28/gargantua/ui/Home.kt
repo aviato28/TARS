@@ -1,6 +1,7 @@
 package com.vesper28.gargantua.ui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -14,6 +15,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.vesper28.gargantua.data.Logic
 import com.vesper28.gargantua.data.str
+import com.vesper28.gargantua.data.showPairing
 import com.vesper28.gargantua.update.UpdateState
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -46,6 +48,8 @@ fun HomeScreen(state: UiState, focus: FocusRequester? = null) {
                         style = face(Face.Strong, 14f, p.cop),
                     )
                 }
+
+                if (showPairing(state.sync)) PairingCard(state.sync.code, Modifier.offset(y = 112.dp).padding(horizontal = 20.dp))
 
                 Text("Coming up", Modifier.padding(horizontal = 24.dp).baseline(430.dp), style = face(Face.Strong, 15f, p.cop))
                 val coming = Logic.coming(state.items, state.today)
@@ -110,4 +114,14 @@ fun BottomBar(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     // Whichever is tallest: the keyboard, the gesture bar, or the drawn 24 margin.
     val insets = WindowInsets.ime.add(WindowInsets(bottom = 8.dp)).union(WindowInsets.navigationBars).union(WindowInsets(bottom = 24.dp))
     Box(modifier.fillMaxWidth().windowInsetsPadding(insets).padding(start = 20.dp, end = 20.dp, top = 8.dp)) { content() }
+}
+
+@Composable
+fun PairingCard(code: String, modifier: Modifier = Modifier) {
+    val p = LocalPalette.current
+    Column(modifier.fillMaxWidth().panel(p.pan, 24.dp).padding(horizontal = 22.dp, vertical = 14.dp)) {
+        Text("Pairing code", style = face(Face.Medium, 14f, p.dim))
+        Text(code, style = face(Face.Title, 26f, p.tx))
+        Text("Send this to Claude", style = face(Face.Regular, 14f, p.cop))
+    }
 }

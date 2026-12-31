@@ -52,3 +52,13 @@ Unknown kinds and block types are kept on the device and not shown.
 ## API
 `POST /v1/register {token}` returns `{code, status}`. Everything else needs `Authorization: Bearer <token>`
 from an approved device: `GET /v1/items?since=N`, `POST /v1/items {items}`, `GET|PUT /v1/files/<name>`.
+
+## Reminders, duties and parcels
+These three kinds are stored in the generic `items` table. The body is JSON, and the Worker needs no change.
+
+- `reminder`: title is the text. Body: `{"at": epoch ms, "zone", "repeat": null | {"every":"day|week|month|year","days":[1-7]}, "ring":"alert|ring", "wait":true, "snoozed": ms or 0, "done_at": ms or 0, "note"}`.
+  One-off times are a fixed moment. Repeats follow the phone's local clock. Finishing a repeat moves `at` to the next one and keeps `"last_done"` (ms).
+  `days` uses 1=Monday to 7=Sunday, and is used for weekly repeats.
+- `duty`: written by the server only. Body: `{"start": ms, "end": ms, "type":"flight|standby|other"}`. It gives calendar dots, "After I land" and waiting.
+- `parcel`: title is the item name. Body: `{"sub","carrier","number","url","stage":1-4,"status","eta":"YYYY-MM-DD","steps":[{"title","sub"}],"arrived":0 or ms,"updated":ms}`.
+  `stage` is 1 shipped, 2 on its way, 3 out for delivery, 4 delivered. The screen matches `steps` by title (Shipped, On its way, Out for delivery, Delivered); any other, like Ordered, shows below as done.

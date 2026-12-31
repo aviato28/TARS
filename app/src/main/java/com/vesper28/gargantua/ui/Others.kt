@@ -21,6 +21,9 @@ import com.vesper28.gargantua.data.Item
 import com.vesper28.gargantua.data.str
 import com.vesper28.gargantua.update.UpdateState
 import java.text.SimpleDateFormat
+import androidx.compose.ui.window.Dialog
+import com.vesper28.gargantua.data.Times
+import java.time.LocalTime
 import java.time.LocalDate
 import java.util.Date
 import java.util.Locale
@@ -135,15 +138,6 @@ fun DroppedScreen(state: UiState) {
 }
 
 @Composable
-fun RemindersScreen() {
-    val p = LocalPalette.current
-    Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        ScreenTitle("Reminders")
-        Text("Reminders come in the next update.", Modifier.padding(horizontal = 24.dp, vertical = 8.dp), style = face(Face.Regular, 17f, p.dim))
-    }
-}
-
-@Composable
 private fun Card(content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.padding(horizontal = 20.dp).fillMaxWidth().panel(LocalPalette.current.pan, 20.dp).padding(18.dp), content = content)
 }
@@ -192,6 +186,14 @@ fun SettingsScreen(state: UiState) {
         }
         Toggle("Hole movement", "A slow shimmer on Home", state.holeMoves, act::setHoleMoves)
         Toggle("Fingerprint lock", "Ask before opening", state.lock, act::setLock)
+        Text("Reminders", Modifier.padding(start = 24.dp, top = 8.dp), style = face(Face.Strong, 15f, p.cop))
+        Toggle("Ring on this device", "Off on a tablet, so both don't ring", state.ring.here, act::setRingHere)
+        SleepCard(state)
+        SettingRow("Sound", state.ring.sound, "Change") { act.pickSound() }
+        SettingRow("Notifications", if (state.ring.notify) "Allowed" else "Missing: nothing can alert you", "Open") { act.allow("notify") }
+        SettingRow("Full screen", if (state.ring.fullScreen) "Allowed" else "Missing: Keep ringing shows only an alert", "Open") { act.allow("full") }
+        SettingRow("Battery", if (state.ring.battery) "Unrestricted" else "Optimised: alerts may be late", "Open") { act.allow("battery") }
+        SettingRow("Test", "Rings like a Keep ringing one", "Test in 10 seconds") { act.testRing() }
         Card {
             Text("Sync", style = face(Face.Strong, 16.5f, p.tx))
             val s = state.sync
@@ -224,5 +226,47 @@ fun SettingsScreen(state: UiState) {
             Button("Export") { act.export() }
         }
         Text("by Vesper28", Modifier.align(Alignment.CenterHorizontally).clickable { act.website() }.padding(20.dp), style = face(Face.Medium, 13f, p.dim))
+    }
+}
+
+@Composable
+private fun SettingRow(title: String, sub: String, button: String, onClick: () -> Unit) {
+    val p = LocalPalette.current
+    Card {
+        Text(title, style = face(Face.Strong, 16.5f, p.tx))
+        Text(sub, style = face(Face.Regular, 14f, p.dim))
+        Button(button, onClick)
+    }
+}
+
+@Composable
+private fun SleepCard(state: UiState) {
+    val p = LocalPalette.current
+    val act = LocalActions.current
+    // Which end is being set: 0 neither, 1 the start, 2 the end.
+    var editing by remember { mutableIntStateOf(0) }
+    fun time(m: Int) = LocalTime.of(m / 60 % 24, m % 60)
+    val from = Times.clock(time(state.ring.sleepFrom), state.h24)
+    val to = Times.clock(time(state.ring.sleepTo), state.h24)
+    Card {
+        Text("Sleep hours", style = face(Face.Strong, 16.5f, p.tx))
+        Text("Alerts wait until these end", style = face(Face.Regular, 14f, p.dim))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button("From $from") { editing = 1 }
+            Button("To $to") { editing = 2 }
+        }
+    }
+    if (editing != 0) {
+        var value by remember { mutableStateOf(time(if (editing == 1) state.ring.sleepFrom else state.ring.sleepTo)) }
+        Dialog({ editing = 0 }) {
+            Column(Modifier.panel(p.pan, 24.dp).padding(vertical = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                TimeWheel(value, state.h24) { value = it }
+                Button("Set") {
+                    val m = value.hour * 60 + value.minute
+                    if (editing == 1) act.setSleep(m, state.ring.sleepTo) else act.setSleep(state.ring.sleepFrom, m)
+                    editing = 0
+                }
+            }
+        }
     }
 }

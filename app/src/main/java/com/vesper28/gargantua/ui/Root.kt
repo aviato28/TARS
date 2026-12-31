@@ -18,6 +18,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.vesper28.gargantua.data.Logic
 import com.vesper28.gargantua.data.str
+import com.vesper28.gargantua.data.showPairing
 
 @Composable
 fun GargantuaTheme(dark: Boolean, content: @Composable () -> Unit) {
@@ -37,7 +38,9 @@ fun Screen(state: UiState, route: String, wide: Boolean = false, focus: FocusReq
         "journal" -> JournalScreen(state)
         "day" -> DayScreen(state, arg)
         "dropped" -> DroppedScreen(state)
-        "reminders" -> RemindersScreen()
+        "reminders" -> RemindersScreen(state)
+        "parcels" -> ParcelsScreen(state)
+        "parcel" -> ParcelScreen(state, arg)
         "settings" -> SettingsScreen(state)
         else -> HomeScreen(state, focus)
     }
@@ -96,6 +99,7 @@ private fun SidePane(state: UiState, selected: String, modifier: Modifier, focus
                 }
             }
         }
+        if (showPairing(state.sync)) PairingCard(state.sync.code, Modifier.padding(horizontal = 16.dp))
         Box(Modifier.imePadding().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp)) {
             DropBar("Drop anything in", state.recording, focus = focus)
         }

@@ -97,6 +97,10 @@ fun EverythingScreen(state: UiState) {
             }
             if (words.isEmpty()) {
                 item {
+                    val n = state.kind("parcel").count { it.json().optLong("arrived") == 0L }
+                    ListRow("package", "Parcels", if (n > 0) "$n on the way" else "Nothing on the way") { act.open("parcels") }
+                }
+                item {
                     val waiting = state.kind("drop").count { it.dirty }
                     ListRow("notebook-pen", "Dropped", if (waiting > 0) "$waiting waiting" else "What you dropped in") { act.open("dropped") }
                 }

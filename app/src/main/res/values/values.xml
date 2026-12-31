@@ -1,6 +1,8 @@
 <resources>
     <string name="app_name">Gargantua</string>
     <string name="widget_desc">Headline, what is coming up, and a drop box</string>
+    <string name="reminders_name">Reminders</string>
+    <string name="reminders_widget_desc">Your reminders, with ticks</string>
     <color name="icon_bg">#0D0C10</color>
     <style name="Theme.Gargantua" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/icon_bg</item>

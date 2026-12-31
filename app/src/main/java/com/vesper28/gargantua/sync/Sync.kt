@@ -10,6 +10,7 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import com.vesper28.gargantua.alarm.Alarms
 import com.vesper28.gargantua.data.Logic
 import com.vesper28.gargantua.data.Store
 import com.vesper28.gargantua.data.objects
@@ -159,6 +160,8 @@ object Sync {
             }
             p.edit().putLong("last", System.currentTimeMillis()).apply()
             load(context)
+            Alarms.rearm(context)
+            Alarms.parcels(context)
             refreshWidget(context)
         }
     }
@@ -185,8 +188,8 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
 
         fun schedule(c: Context) {
             WorkManager.getInstance(c).enqueueUniquePeriodicWork(
-                "sync-periodic", ExistingPeriodicWorkPolicy.KEEP,
-                PeriodicWorkRequestBuilder<SyncWorker>(3, TimeUnit.HOURS).setConstraints(online).build(),
+                "sync-periodic", ExistingPeriodicWorkPolicy.UPDATE,
+                PeriodicWorkRequestBuilder<SyncWorker>(15, TimeUnit.MINUTES).setConstraints(online).build(),
             )
         }
     }
